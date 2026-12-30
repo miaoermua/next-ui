@@ -1,6 +1,22 @@
 import { useEffect, useState } from 'preact/hooks'
+import { CheckCircle2, XCircle } from 'lucide-react'
 import { fetchStartupEntries, fetchTopProcesses, setRouterAddress } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+
+// Inline enabled/disabled marker for table rows.
+function EnabledTag({ enabled }) {
+  const Icon = enabled ? CheckCircle2 : XCircle
+  return (
+    <span
+      className={`inline-flex items-center gap-1 ${
+        enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-500 dark:text-zinc-400'
+      }`}
+    >
+      <Icon size={13} className="shrink-0" />
+      {enabled ? '启用' : '禁用'}
+    </span>
+  )
+}
 
 function TableSkeletonRows({ columns, rows = 6 }) {
   return Array.from({ length: rows }, (_, rowIndex) => (
@@ -110,7 +126,9 @@ function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, in
                 <tr key={item.id}>
                   <td className="px-3 py-2 font-medium text-zinc-900 dark:text-zinc-100">{item.priority}</td>
                   <td className="px-3 py-2">{item.name}</td>
-                  <td className="px-3 py-2">{item.enabled ? '启用' : '禁用'}</td>
+                  <td className="px-3 py-2">
+                    <EnabledTag enabled={item.enabled} />
+                  </td>
                   <td className="px-3 py-2">{item.script || '-'}</td>
                 </tr>
               ))

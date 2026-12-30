@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks'
+import { CheckCircle2, XCircle } from 'lucide-react'
 import {
   fetchAdGuardHomeConfig,
   fetchAdGuardHomeStatus,
@@ -8,6 +9,25 @@ import {
   setRouterAddress
 } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+
+// Binary status pill — the check/cross icon carries the state at a glance.
+function StatusPill({ ok, label, tone = 'neutral' }) {
+  const Icon = ok ? CheckCircle2 : XCircle
+  const toneClass =
+    ok && tone === 'run'
+      ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+      : !ok && tone === 'run'
+        ? 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
+        : ok
+          ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
+          : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 font-medium ${toneClass}`}>
+      <Icon size={13} className="shrink-0" />
+      {label}
+    </span>
+  )
+}
 
 
 function PluginCardSkeleton({ rows = 5 }) {
@@ -231,33 +251,9 @@ export function PluginsPage({ credentials, authState }) {
             >
               插件路径入口
             </a>
-            <span
-              className={`rounded-full px-2.5 py-1 font-medium ${
-                adgConfig.enabled
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                  : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-              }`}
-            >
-              {adgConfig.enabled ? '已启用' : '未启用'}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-1 font-medium ${
-                adgStatus.running
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                  : 'bg-rose-50 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300'
-              }`}
-            >
-              {adgStatus.running ? '运行中' : '未运行'}
-            </span>
-            <span
-              className={`rounded-full px-2.5 py-1 font-medium ${
-                adgStatus.redirected
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                  : 'bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300'
-              }`}
-            >
-              {adgStatus.redirected ? '已重定向' : '未重定向'}
-            </span>
+            <StatusPill ok={adgConfig.enabled} label={adgConfig.enabled ? '已启用' : '未启用'} />
+            <StatusPill ok={adgStatus.running} label={adgStatus.running ? '运行中' : '未运行'} tone="run" />
+            <StatusPill ok={adgStatus.redirected} label={adgStatus.redirected ? '已重定向' : '未重定向'} />
           </div>
         </div>
 
