@@ -86,7 +86,7 @@ function createRouterApiMiddleware() {
       return
     }
 
-    const fallbackHost = '192.168.1.1'
+    const fallbackHost = '10.0.0.199'
     const targetHost = sanitizeTargetValue(req.headers['x-router-host'], fallbackHost)
     const targetScheme = sanitizeSchemeValue(req.headers['x-router-scheme'], 'http')
     const targetOrigin = `${targetScheme}://${targetHost}`

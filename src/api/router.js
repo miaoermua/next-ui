@@ -17,7 +17,7 @@ const IFACE_STATUS_PATH = '/admin/network/iface_status/EasyTier,Hotspot,lan,tail
 const OPENCLASH_TOOLBAR_PATH = '/admin/services/openclash/toolbar_show'
 const ADGUARD_HOME_STATUS_PATH = '/admin/services/AdGuardHome/status'
 const DDNS_GO_STATUS_PATH = '/admin/services/ddnsgo_status'
-const DEFAULT_ROUTER_ADDRESS = '192.168.1.1'
+const DEFAULT_ROUTER_ADDRESS = '10.0.0.199'
 const DEFAULT_ROUTER_SCHEME = 'http'
 
 let runtimeUbusSession = UBUS_SESSION
@@ -76,7 +76,7 @@ function resolveApiUrl(url) {
   return `/router-api${normalizedPath}`
 }
 
-function resolveLuciPath(path) {
+export function resolveLuciPath(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
 
   if (runtimeLuciStok) {
@@ -1533,7 +1533,7 @@ export function setRouterAddress(address) {
   const normalized = normalizeRouterAddress(address)
 
   if (!normalized.valid) {
-    throw new Error('路由器地址格式无效，请输入 192.168.1.1 或 http://192.168.1.1')
+    throw new Error('路由器地址格式无效，请输入 10.0.0.199 或 http://10.0.0.199')
   }
 
   const changed =
