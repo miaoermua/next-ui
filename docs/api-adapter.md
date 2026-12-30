@@ -22,21 +22,30 @@ src/api/router/transport.js  /router-api proxy transport (headers, performReques
 src/api/router/util.js       shared helpers (bytes, cpu, ip, leases, processes…)
 ```
 
+## Adapter detection
+
+Fingerprint `GET /cgi-bin/luci/` (works unauthenticated on both):
+
+- Lua LuCI (Lean): classic form login page — contains `form-login` / `resources/xhr.js` → `lua-luci`
+- JS LuCI2: small JS app shell — contains `data-page` / `resources/luci.js` → `js-luci2`
+
+Fallback (ambiguous page): probe `/admin/status/overview?status=1` — JSON object → `lua-luci`, HTML → `js-luci2`.
+
 ## Login flow (`loginRouter(username, password)`)
 
-1. **ubus login** — `POST /ubus` → `["000…0", "session", "login", {username, password, timeout: 3600}]`.
+1. **Detect the adapter** from the login page fingerprint (before logging in).
+2. **ubus login** — `POST /ubus` → `["000…0", "session", "login", {username, password, timeout: 3600}]`.
    Result tuple `[0, {ubus_rpc_session}]`. Code `6` = wrong credentials.
-2. **LuCI form login** — `POST /cgi-bin/luci` with `luci_username` / `luci_password`
-   form fields. This sets the `sysauth_http` cookie (used by Lua LuCI pages and by
-   the OpenClash / AdGuardHome Lua-compat endpoints on ImmortalWrt).
-   HTTP 403 → wrong credentials.
-3. **Adapter detection** —
-   `GET /cgi-bin/luci` + `/admin/status/overview?status=1`:
-   - JSON object → `lua-luci`
-   - HTML (the LuCI app shell) → `js-luci2`
+   Required for `js-luci2`, best-effort on `lua-luci` (a ubus failure there only produces a `warning`).
+3. **LuCI form login — only on `lua-luci`** — `POST /cgi-bin/luci/` (trailing slash:
+   Lean's dispatcher serves the auth handler there, exactly like the browser form)
+   with `luci_username` / `luci_password`. Sets the `sysauth_http` cookie the Lua
+   endpoints need. HTTP 403 → wrong credentials.
+   `js-luci2` rejects form logins by design (403 + `x-luci-login-required`), so no
+   form login is attempted there — no bogus "用户名或密码错误" warning.
 
 Returns `{ authenticated, luciAuthenticated, adapter, token, address, warning }`.
-`warning` is set when one of the two logins failed but the other succeeded.
+`warning` is set when ubus login failed on a `lua-luci` box but the form session succeeded.
 
 ## Public API
 

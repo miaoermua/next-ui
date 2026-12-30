@@ -76,7 +76,9 @@ export async function luciLogin(username, password) {
     luci_password: password
   })
 
-  const response = await fetch(resolveApiUrl('/cgi-bin/luci'), {
+  // POST to the exact URL the login form posts to (trailing slash matters:
+  // Lean's dispatcher serves the auth handler at /cgi-bin/luci/).
+  const response = await fetch(resolveApiUrl('/cgi-bin/luci/'), {
     method: 'POST',
     credentials: 'include',
     headers: {

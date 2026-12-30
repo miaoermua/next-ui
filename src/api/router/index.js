@@ -40,12 +40,33 @@ export function getAdapterMode() {
 }
 
 /**
- * Probe which LuCI implementation is answering.
+ * Determine which LuCI implementation is answering.
  *
- * Lean's Lua LuCI answers JSON on `/admin/status/overview?status=1`; the JS
- * LuCI2 (ImmortalWrt / OpenWrt) returns the HTML app shell there.
+ * 1. Fingerprint the login page (`GET /cgi-bin/luci/`), which works
+ *    unauthenticated on both implementations:
+ *    - Lua LuCI (Lean) serves a classic form login (`form-login`, xhr.js)
+ *    - JS LuCI2 serves a small JS app shell (`data-page`, luci.js)
+ * 2. Fallback: probe `/admin/status/overview?status=1` — with a web session
+ *    present Lean answers JSON, LuCI2 returns the app shell.
  */
 async function detectAdapter() {
+  try {
+    const probe = await performRequest('/cgi-bin/luci/')
+    const text = typeof probe.body === 'string' ? probe.body : ''
+
+    if (text.includes('form-login') || text.includes('resources/xhr.js')) {
+      adapterMode = 'lua-luci'
+      return adapterMode
+    }
+
+    if (text.includes('data-page') || text.includes('resources/luci.js')) {
+      adapterMode = 'js-luci2'
+      return adapterMode
+    }
+  } catch {
+    /* fall through to the JSON probe */
+  }
+
   try {
     const probe = await performRequest(luaLuci.resolveLuciPath('/admin/status/overview?status=1'))
     const body = probe.body
@@ -100,10 +121,12 @@ export function setRouterAddress(address) {
 
 /**
  * Log in to the router:
- *   1. ubus session (needed by the LuCI2 adapter, also used on Lean)
- *   2. LuCI form login (sets the sysauth_http cookie used by Lua LuCI and by
- *      the OpenClash compat endpoints)
- *   3. detect which adapter to talk to
+ *   1. detect the adapter from the login page fingerprint (works
+ *      unauthenticated on both LuCI implementations)
+ *   2. ubus session (required by js-luci2, best-effort on lua-luci)
+ *   3. LuCI form login — only for lua-luci (sets the sysauth_http cookie the
+ *      Lua endpoints need). js-luci2 rejects form logins by design, so we
+ *      never attempt one there.
  */
 export async function loginRouter(username, password) {
   if (!username || !password) {
@@ -111,6 +134,10 @@ export async function loginRouter(username, password) {
   }
 
   resetSessions()
+
+  // Identify the adapter from the login page first — this works
+  // unauthenticated on both LuCI implementations.
+  await detectAdapter()
 
   let ubusError = null
   let luciError = null
@@ -121,22 +148,28 @@ export async function loginRouter(username, password) {
     ubusError = error
   }
 
-  try {
-    await luaLuci.luciLogin(username, password)
-    luciSessionActive = true
-  } catch (error) {
-    luciError = error
+  if (adapterMode === 'lua-luci') {
+    // Lua LuCI serves its data over the cookie session, so the form login
+    // is required.
+    try {
+      await luaLuci.luciLogin(username, password)
+      luciSessionActive = true
+    } catch (error) {
+      luciError = error
+    }
+  }
+  // js-luci2 works purely over ubus. LuCI2 rejects form logins by design
+  // (403 + `x-luci-login-required`), so we must not attempt one — otherwise
+  // every js box reports a bogus "用户名或密码错误" warning.
+
+  if (adapterMode === 'js-luci2') {
+    if (ubusError) throw ubusError
+  } else if (luciError) {
+    // Lua endpoints need the cookie session; without it nothing would work.
+    throw luciError
   }
 
-  if (ubusError && luciError) {
-    throw ubusError instanceof Error ? ubusError : new Error(luciError.message || '登录失败')
-  }
-
-  if (!ubusError || luciError) {
-    await detectAdapter()
-  }
-
-  const warning = luciError?.message || ubusError?.message || ''
+  const warning = ubusError?.message || ''
 
   return {
     ...getRouterAuthState(),
