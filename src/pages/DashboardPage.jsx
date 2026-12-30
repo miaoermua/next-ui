@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   CheckCircle2,
+  Clock,
   Gauge,
   HardDrive,
   Cpu,
@@ -19,6 +20,7 @@ import {
   fetchOverviewStatus
 } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+import { formatUptime } from '../utils/format'
 
 const CHART_SERIES_LENGTH = 240
 
@@ -47,6 +49,7 @@ const DEFAULT_SYSTEM_METRICS = {
   connCount: 0,
   connMax: 0,
   routerTime: '',
+  uptime: 0,
   connRatioPercent: 0,
   overlayFreePercent: 0,
   overlayFreeText: '-',
@@ -645,6 +648,7 @@ export function DashboardPage({ authState, credentials }) {
           connCount: overview.conncount || 0,
           connMax: overview.connmax || 0,
           routerTime: overview.localtime || previous.routerTime,
+          uptime: typeof overview.uptime === 'number' && overview.uptime > 0 ? overview.uptime : previous.uptime,
           source: 'router'
         }))
 
@@ -837,6 +841,13 @@ export function DashboardPage({ authState, credentials }) {
           >
             <Server size={12} className="shrink-0" />
             <span className="max-w-[14rem] truncate">{authState.address || credentials.address || '—'}</span>
+          </span>
+          <span
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+            title="路由器运行时间"
+          >
+            <Clock size={12} className="shrink-0" />
+            {formatUptime(systemMetrics.uptime)}
           </span>
         </div>
       </section>
