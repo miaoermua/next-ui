@@ -4,7 +4,7 @@
  * Data: /cgi-bin/luci/admin/... JSON (XHR endpoints) plus HTML pages that are
  * scraped with the CBI field ids (cbid.*). */
 
-import { fetchMaybeJson, performRequest, resolveApiUrl } from './transport'
+import { buildRouterHeaders, fetchMaybeJson, performRequest, resolveApiUrl } from './transport'
 import {
   clamp,
   formatBytes,
@@ -73,21 +73,24 @@ export async function luciLogin(username, password) {
   // POST to the exact URL the login form posts to (trailing slash matters:
   // Lean's dispatcher serves the auth handler at /cgi-bin/luci/).
   //
-  // `redirect: 'manual'` is important: the 302 target sits outside
-  // `/router-api`, so an auto-followed redirect lands on the Vite SPA
-  // fallback (200 index.html) and fakes a successful login while the
-  // `sysauth` cookie handling gets lost. With manual redirects we see the
-  // router's real response, and the browser stores its Set-Cookie directly.
+  // `redirect: 'manual'` keeps the 302 target (outside `/router-api`) from
+  // landing on the Vite SPA fallback, which would fake success. Note that
+  // Chrome reports such a 302 as an opaque response (status 0, no readable
+  // headers) — the Set-Cookie is still stored, and the probe below is the
+  // real success criterion, so we never need to read the Location here.
   const response = await fetch(resolveApiUrl('/cgi-bin/luci/'), {
     method: 'POST',
     credentials: 'include',
     redirect: 'manual',
-    headers: {
+    headers: buildRouterHeaders({
       'Content-Type': 'application/x-www-form-urlencoded'
-    },
+    }),
     body: body.toString()
   })
 
+  // Hard auth failures are the only trustworthy "wrong credentials" signal.
+  // (A 200 body check for the login form misfires when an existing session
+  // makes the router answer 200 + admin markup containing cbi-input-* ids.)
   if (response.status === 403 || response.status === 401) {
     throw new Error('LuCI 登录失败：用户名或密码错误')
   }
@@ -96,55 +99,14 @@ export async function luciLogin(username, password) {
     throw new Error(`LuCI 登录请求失败（HTTP ${response.status}）`)
   }
 
-  // 2xx with the login page body again = credentials were not accepted
-  // (some builds answer 200 + form instead of 403). 3xx = redirect.
-  if (response.status < 300) {
-    const contentType = response.headers.get('content-type') || ''
-    if (contentType.includes('text/html')) {
-      const text = await response.text()
-      if (text.includes('cbi-input-user') || text.includes('form-login')) {
-        throw new Error('LuCI 登录失败：用户名或密码错误')
-      }
-    }
-  }
-
-  // Some builds only set the `sysauth` cookie on the redirect target, not on
-  // the 302 itself. Follow the Location ourselves — mapped back into the
-  // /router-api prefix so the cookie stays on our origin. (`;stok=` is
-  // stripped: CatWrt rejects stok-bearing paths.)
-  if (response.status >= 300 && response.status < 400) {
-    const location = response.headers.get('location')
-    if (location) {
-      let target = location
-      try {
-        const parsed = new URL(location, 'http://router.local')
-        target = `${parsed.pathname}${parsed.search}`
-      } catch {
-        /* keep the raw location */
-      }
-
-      // Strip a possible `;stok=<token>` segment from the path (CatWrt
-      // rejects stok-bearing URLs; the cookie alone authenticates).
-      const stokParts = target.split(';stok=')
-      if (stokParts.length > 1) {
-        const rest = stokParts[1]
-        const slash = rest.indexOf('/')
-        target = stokParts[0] + (slash >= 0 ? rest.slice(slash) : '')
-      }
-
-      if (target.startsWith('/')) {
-        await fetch(resolveApiUrl(target), { credentials: 'include', redirect: 'manual' })
-      }
-    }
-  }
-
   // Verify the session really works — cheap authenticated endpoint (must sit
   // under /cgi-bin/luci like every other Lua LuCI page). This turns every
   // cookie-handling failure into an honest error instead of a silent
   // "logged in" state where all data calls 403 afterwards.
   const probe = await fetch(resolveApiUrl(resolveLuciPath('/admin/status/overview?status=1')), {
     credentials: 'include',
-    redirect: 'manual'
+    redirect: 'manual',
+    headers: buildRouterHeaders()
   })
 
   if (probe.status >= 400 || !(probe.headers.get('content-type') || '').includes('application/json')) {
@@ -471,7 +433,8 @@ export async function fetchRealtimeConnections() {
   // The endpoint replies with a JS object literal (`{ connections: [...] }`),
   // which is not strict JSON — read it as text and count the entries.
   const response = await fetch(resolveApiUrl(resolveLuciPath('/admin/status/realtime/connections_status')), {
-    credentials: 'include'
+    credentials: 'include',
+    headers: buildRouterHeaders()
   })
 
   if (!response.ok) throw new Error(`HTTP ${response.status} @ connections_status`)
