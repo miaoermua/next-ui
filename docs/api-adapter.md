@@ -1,160 +1,147 @@
-# OpenWrt/LuCI API Adapter
+# Router API Adapter
 
-## Overview
+The API layer talks to two different LuCI implementations behind one interface:
 
-This adapter provides a unified interface for interacting with OpenWrt routers through two protocols:
+| Adapter | Firmware | How it works |
+|---------|----------|--------------|
+| `lua`   | Lean / LEDE (Lua LuCI) | cookie session (`sysauth_http`) from `POST /cgi-bin/luci`, data from `/cgi-bin/luci/admin/...` JSON endpoints and scraped CBI HTML pages |
+| `luci2` | ImmortalWrt / OpenWrt (JS LuCI2) | ubus JSON-RPC at `/ubus` (`session.login`, `system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`, `file.read`, `rpc-sys.packagelist`, `rc.list`) |
 
-1. **Ubus RPC** (`/ubus`) — for session‑based management (login, status, packages, etc.)
-2. **LuCI HTTP** (`/cgi-bin/luci`) — for web‑UI–style configuration (stok‑based, most LuCI pages)
+The adapter is picked automatically after login — pages never care which one is active.
 
-The adapter is built on top of the existing `src/api/router.js` Vite dynamic proxy but adds **router‑specific login, stok management, and dual‑path support** for both Ubiquiti‑style and ImmortalWrt firmwares.
+## Files
 
----
-
-## Login Flow
-
-### 1. `loginRouter(username, password)`
-
-```ts
-import { loginRouter } from '@/api/router'
-
-const result = await loginRouter('root', 'my-password')
+```
+src/api/router.js            public entry (re-exports ./router/index.js)
+src/api/router/index.js      public API, login + adapter detection, dispatch, diagnostics
+src/api/router/lua.js        Lean Lua LuCI adapter
+src/api/router/luci2.js      ImmortalWrt JS LuCI2 adapter (ubus)
+src/api/router/ubus.js       ubus JSON-RPC client (session login, call, file read)
+src/api/router/state.js      router address/scheme state, normalizeRouterAddress, getRouterDefaults
+src/api/router/transport.js  /router-api proxy transport (headers, performRequest, fetchMaybeJson)
+src/api/router/util.js       shared helpers (bytes, cpu, ip, leases, processes…)
 ```
 
-**What it does (internal steps):**
+## Login flow (`loginRouter(username, password)`)
 
-| Step | Description |
-|------|-------------|
-| **a. Ubus login** | Calls `/ubus` with `session.login`. On success stores `ubus_rpc_session` as `runtimeUbusSession`. |
-| **b. LuCI login** | Calls `/cgi-bin/luci` with POST `luci_username` / `luci_password`. On success extracts `stok` from the `location` header and stores it as `runtimeLuciStok`. |
-| **c. Warning** | If LuCI login fails, `runtimeLuciAuthenticated` is set to `false` and a warning string is returned. |
-| **d. Return** | Returns `{ authenticated, luciAuthenticated, token: runtimeUbusSession, address: `${scheme}://${address}` }` plus an optional `warning`. |
+1. **ubus login** — `POST /ubus` → `["000…0", "session", "login", {username, password, timeout: 3600}]`.
+   Result tuple `[0, {ubus_rpc_session}]`. Code `6` = wrong credentials.
+2. **LuCI form login** — `POST /cgi-bin/luci` with `luci_username` / `luci_password`
+   form fields. This sets the `sysauth_http` cookie (used by Lua LuCI pages and by
+   the OpenClash / AdGuardHome Lua-compat endpoints on ImmortalWrt).
+   HTTP 403 → wrong credentials.
+3. **Adapter detection** —
+   `GET /cgi-bin/luci` + `/admin/status/overview?status=1`:
+   - JSON object → `lua`
+   - HTML (the LuCI app shell) → `luci2`
 
-**Typical return shape:**
+Returns `{ authenticated, luciAuthenticated, adapter, token, address, warning }`.
+`warning` is set when one of the two logins failed but the other succeeded.
 
-```json
+## Public API
+
+All functions are exported from `src/api/router.js`:
+
+- auth: `loginRouter`, `getRouterAuthState`, `resetRouterAuth`, `setRouterAddress`,
+  `getRouterDefaults`, `diagnoseRouterConnection`, `resolveLuciPath`
+- dashboard: `fetchOverviewStatus`, `fetchIfaceTrafficRates`,
+  `fetchRealtimeConnections`, `fetchRealtimeBandwidth`, `fetchSystemSnapshot`
+- system: `fetchTopProcesses`, `fetchStartupEntries`, `fetchInstalledPackages`,
+  `fetchPackagesStorageMeta`
+- network: `fetchNetworkLanConfig`, `fetchNetworkWanConfig`,
+  `fetchDhcpLanIpv6Config`, `fetchInterfaceStatusByName`,
+  `fetchInterfaceStatusBatch`, `fetchPublicNetworkAddresses`
+- plugins: `fetchOpenClashToolbarStatus`, `fetchOpenClashSettings`,
+  `fetchAdGuardHomeConfig`, `fetchAdGuardHomeStatus`, `fetchDdnsGoConfig`,
+  `fetchDdnsGoStatus`, `fetchAppFilterStatus`
+
+### `fetchOverviewStatus()` shape
+
+```
 {
-  "authenticated": true,
-  "luciAuthenticated": true,
-  "token": "00000000000000000000000000000000",
-  "address": "http://10.0.0.199",
-  "warning": ""
+  sampledAt, conncount, connmax, cpuModel, openwrtVersion, hostModel, hostName,
+  firmwareVersion, kernelVersion, cpuCores, cpuPercent,
+  loadOne, loadFive, loadFifteen, memoryPercent, memoryText,
+  wan: { proto, ipaddr, gateway, uptime, dns[], ifname, link },
+  wan6: { proto, ipaddr, uptime, ifname, link },
+  leaseCount, leases[{id,hostname,ipaddr,macaddr,expires}],
+  lease6Count, leases6[{id,hostname,ip6addr,expires}],
+  lan: { name, speedMbps, duplex, status },
+  wanDownMbps, wanUpMbps, localtime, uptime
 }
 ```
 
----
+### Adapter-specific notes
 
-### 2. `loginUbus(username, password)` (low‑level)
+**`lua` (Lean Lua LuCI)**
 
-```ts
-await loginUbus('root', 'my-password')
+- JSON endpoints (all with `X-Requested-With: XMLHttpRequest`):
+  `/admin/status/overview?status=1`, `/admin/network/iface_status/<iface,...>`,
+  `/admin/status/realtime/connections_status`,
+  `/admin/services/openclash/toolbar_show`,
+  `/admin/services/AdGuardHome/status`, `/admin/services/ddnsgo_status`,
+  `/admin/network/get_oaf_status`, `/admin/network/get_app_filter_base`
+- HTML pages scraped by CBI field id (`cbid.*`):
+  `/admin/status/overview` (主机型号/固件版本/内核版本 rows),
+  `/admin/status/processes`, `/admin/system/startup` (button `启用` = enabled),
+  `/admin/system/packages?display=installed`,
+  `/admin/network/network/lan` + `.../wan` (Lean often names it `Wan`),
+  `/admin/network/dhcp`,
+  `/admin/services/openclash/settings/`, `/admin/services/AdGuardHome`,
+  `/admin/services/ddns-go`
+- Interface names in `iface_status` differ by build: `wan`/`Wan`, `wan6`/`Wan_6`.
+  Stub entries (`{id,name}` without `rx_bytes`) are skipped in favour of full ones.
+- `connections_status` is a JS object literal (not strict JSON) — read as text
+  and count `"layer3":` entries.
+
+**`luci2` (ImmortalWrt JS LuCI2, ubus)**
+
+- `system.board`, `system.info`, `luci.getCPUUsage`, `luci.getCPUInfo`,
+  `luci.getConntrackList`, `luci.getProcessList`, `luci.getRealtimeStats`,
+  `luci-rpc.getDHCPLeases`, `luci-rpc.getNetworkDevices`
+- `network.interface dump` (dump only — the ACL usually denies `network.interface.X status`)
+- `rc.list`, `rpc-sys.packagelist`, `uci.get`, `service.list`, `file.read`
+  (`/proc/sys/net/netfilter/nf_conntrack_max`)
+- No `wan` interface on a LAN-only VM → the interface holding the default route
+  is used as the "wan-ish" interface (traffic, addresses, WAN card).
+- Traffic counters come from `luci-rpc.getNetworkDevices` stats.
+- OpenClash's `toolbar_show` endpoint still works on ImmortalWrt via the cookie
+  session (luci-compat controller).
+- Plugin configs read through `uci.get` (`openclash.config`, `AdGuardHome`,
+  `ddns-go`); service state from `service.list`. Missing plugins return empty
+  defaults instead of throwing.
+
+## Proxy
+
+All requests go through `/router-api/...` (`vite.config.js` middleware) which
+forwards to the host from the `x-router-host` / `x-router-scheme` headers.
+Default router address: `http://10.0.0.199`.
+
+Cookies: the proxy rewrites `set-cookie` `Path` to the `/router-api` prefix so
+the SPA can keep the session.
+
+## Environment
+
+```
+VITE_ROUTER_ADDRESS=10.0.0.199
+VITE_ROUTER_USERNAME=root
+VITE_ROUTER_PASSWORD=
+VITE_ROUTER_AUTO_LOGIN=
 ```
 
-- Directly hits `/ubus` with jsonrpc 2.0.
-- Throws on any non‑zero RPC code (code 6 = bad password).
-- On success updates `runtimeUbusSession`.
+## Diagnostics (`diagnoseRouterConnection`)
 
----
-
-### 3. `loginLuci(username, password)` (low‑level)
-
-```ts
-await loginLuci('root', 'my-password')
-```
-
-- Directly hits `/cgi-bin/luci` with form‑encoded body.
-- On success parses `;stok=...` from the `Location` header and stores it.
-- Throws on non‑200 responses or unexpected redirects.
-
----
-
-## Address Normalisation
-
-`normalizeRouterAddress(address)` accepts:
-
-| Input | Result |
-|-------|--------|
-| `""` (empty) | Falls back to `http://10.0.0.199` |
-| `10.0.0.199` | Becomes `http://10.0.0.199` |
-| `http://10.0.0.199` | Keeps scheme, validates host |
-| `https://192.168.1.1` | Keeps `https` scheme |
-| Invalid / missing host | Falls back to `http://10.0.0.199` with a warning |
-
----
-
-## API Proxy (Vite dynamic proxy)
-
-The Vite plugin `router-api-dynamic-proxy` (in `vite.config.js`) rewrites any request starting with `/router-api` to the real router origin, based on the currently‑set `runtimeRouterAddress` / `runtimeRouterScheme`.
-
-**Key behaviours:**
-
-- Forwards `x-router-host` and `x-router-scheme` headers to the target.
-- Rewrites `set-cookie` `Path` to `/router-api` so the frontend can consume cookies under that prefix.
-- Emits a console log like:
-
-```
-[router-api] GET /api/status -> http://10.0.0.199 (/router-api/status)
-(x-router-host=10.0.0.199, x-router-scheme=http)
-```
-
----
-
-## Environment Variables
-
-Create a `.env.local` (or set in your CI) with:
-
-```dotenv
-VITE_ROUTER_ADDRESS=10.0.0.199    # optional, defaults to 10.0.0.199
-VITE_ROUTER_PASSWORD=              # optional, used by auto‑login helpers
-VITE_ROUTER_AUTO_LOGIN=true        # optional, default false
-```
-
-- `VITE_ROUTER_ADDRESS` is read by `getRouterDefaults()` and used to initialise `runtimeRouterAddress` / `runtimeRouterScheme`.
-- `VITE_ROUTER_PASSWORD` + presence of any password triggers `autoLogin: true` in the defaults.
-
----
-
-## Dual‑Path Support (Ubiquiti vs ImmortalWrt)
-
-| Feature | Ubiquiti / vanilla OpenWrt | ImmortalWrt / this adapter |
-|---------|---------------------------|----------------------------|
-| **Session login** | `/ubus` jsonrpc 2.0 | Same — works out‑of‑the‑box |
-| **LuCI stok** | `/cgi-bin/luci` form → `;stok=` | Same — the adapter extracts `stok` from the `Location` header |
-| **Cookie handling** | `set-cookie` Path rewritten to `/router-api` | Same — the Vite proxy middleware handles it |
-| **Default router** | `10.0.0.199` (ImmortalWrt VM) | Can be overridden via `VITE_ROUTER_ADDRESS` env or `normalizeRouterAddress()` |
-
-When the router address is **not** `10.0.0.199`, the adapter assumes a custom deployment and still follows the same two‑step login flow.
-
----
-
-## Error Codes (ubus)
-
-| Code | Meaning |
-|------|---------|
-| `0` | Success |
-| `6` | Username / password incorrect |
-| other | Various RPC errors (see ubus docs) |
-
-If the ubus call returns `error.code`, the adapter throws `Error('登录失败（ubus error）')` or more specifically `Error('登录失败：用户名或密码错误（ubus code 6）')` for code 6.
-
----
-
-## Migration / Upgrade Notes
-
-- **Before**: Login was a single `loginRouter()` call that internally tried ubus → luci and returned a combined state.
-- **After**: `loginRouter()` still does the combined flow, but you can now call `loginUbus()` or `loginLuci()` directly if you only need one path.
-- **stok**: Previously the stok was stored in a global variable; now it lives in `runtimeLuciStok` and is automatically injected into every LuCI request via `buildRouterHeaders()`.
-- **Address normalisation**: Added `normalizeRouterAddress()` so callers don't have to manually prepend `http://`.
-
----
+Runs checks in order: ubus-接口可达性 → LuCI-页面可达性 → LuCI-登录状态
+(includes adapter name) → 概览数据 → Realtime 连接数 → Realtime 流量 → Processes 页面.
 
 ## FAQ
 
-**Q: I get a 403 on `/cgi-bin/luci/` after login.**  
-A: Make sure the `sysauth_http` cookie is present and that its `Path` is `/cgi-bin/luci/`. The Vite proxy rewrites the `Path` to `/router-api` for frontend consumption, but the raw router still expects it under `/cgi-bin/luci/`.
+**Q: Which adapter will my router use?** — Whichever answers
+`/admin/status/overview?status=1` with JSON (Lua) or HTML (LuCI2).
 
-**Q: My router uses a non‑standard port.**  
-A: Include the port in the address string, e.g. `http://10.0.0.199:8080`. The URL parser will keep the port.
+**Q: WAN card is empty on the ImmortalWrt VM.** — The VM has only `lan`
+(plus `loopback`); the default-route interface is used as uplink, but a VM has
+no `wan`-specific UCI section so the WAN config card stays at `-`.
 
-**Q: Can I use https?**  
-A: Yes — pass `https://10.0.0.199` as the address. The adapter will use the `https` scheme for all subsequent API calls.
+**Q: Web UI on ImmortalWrt returns 403 after login.** — Make sure the form login
+went through (cookie `sysauth_http`). Requests are sent with `credentials: 'include'`.

@@ -1,92 +1,81 @@
-# Agent — OpenWrt/LuCI API Adapter
+# Agent — Router API Adapter
 
 ## Purpose
 
-This agent owns the **OpenWrt/LuCI API adapter** for the `next-ui` project. It is responsible for:
+Owns the router API layer of `next-ui`: the two firmware adapters (Lean Lua
+LuCI and ImmortalWrt JS LuCI2), their shared transport/state helpers, and the
+matching documentation.
 
-- Maintaining and extending the adapter code in `src/api/router.js` and related files.
-- Keeping the documentation in `docs/api-adapter.md` up‑to‑date.
-- Adding new skills / helpers as the router ecosystem evolves.
-- Responding to user requests that touch router login, status, package management, network config, or any LuCI‑exposed API.
+## Layout
 
----
+| File | Role |
+|------|------|
+| `src/api/router.js` | public entry — `export * from './router/index.js'` |
+| `src/api/router/index.js` | public API, `loginRouter`, adapter detection, dispatch, diagnostics |
+| `src/api/router/lua.js` | Lean / LEDE Lua LuCI adapter |
+| `src/api/router/luci2.js` | ImmortalWrt / OpenWrt JS LuCI2 adapter (ubus) |
+| `src/api/router/ubus.js` | ubus JSON-RPC client |
+| `src/api/router/state.js` | address/scheme state, `normalizeRouterAddress`, `getRouterDefaults` |
+| `src/api/router/transport.js` | `/router-api` transport |
+| `src/api/router/util.js` | shared parsing helpers |
+| `docs/api-adapter.md` | user-facing adapter documentation |
 
-## Quick Start for New Contributors
+Pages import from `../api/router` only — never from the adapter files.
 
-1. **Fork / clone** the `next-ui` repo.
-2. Run `pnpm install` to install dependencies (Preact, Vite, Tailwind).
-3. Add your router’s IP / address via `.env.local` (`VITE_ROUTER_ADDRESS`).
-4. Test the login flow:
+## Rules
 
-```bash
-# from the project root
-node -e "
-import { loginRouter } from './src/api/router.js';
-loginRouter('root', 'your-password').then(r => console.log(r));
-"
-```
+- **Two adapters, one interface.** Every `fetchX` exists in both `lua.js` and
+  `luci2.js` with the same return shape. `index.js` dispatches via
+  `activeAdapter()`.
+- **Never hard-code one firmware's endpoint in `index.js`.** Detection lives in
+  `detectAdapter()` (JSON vs HTML on `/admin/status/overview?status=1`).
+- **Return shapes are the page contract.** Changing a field name requires
+  updating the pages too (grep the field in `src/pages/`).
+- `lua.js` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
+  interface (`cbid.network.Wan.*`, `iface_status/Wan`) — try both.
+- `luci2.js` only uses ubus methods present in the default ACL
+  (`system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`,
+  `file.read`, `rc.list`, `rpc-sys.packagelist`, `service.list`).
+  `network.interface.<x> status` is usually **denied** — use `dump`.
+- ubus errors: `-32002` / code 6 = access denied; `-32000` = object not found;
+  `result[0] !== 0` = failure. `UbusError.code` carries the code.
+- Missing plugins in `luci2.js` return empty defaults (never throw).
 
-5. If you add a new LuCI endpoint, follow the pattern in `services.js` / `metrics.js`:
-   - export an `async function` that calls `fetchMaybeJson(resolveLuciPath('/path'))`.
-   - The `resolveLuciPath` helper already injects `runtimeLuciStok` if you’re logged in.
+## Adding a new fetch
 
----
+1. Add the function to `lua.js` (endpoint: JSON via
+   `/cgi-bin/luci/admin/...`, or HTML scrape).
+2. Add the same function to `luci2.js` (ubus call).
+3. Export a dispatcher in `index.js`:
+   ```js
+   export function fetchMyThing() { return activeAdapter().fetchMyThing() }
+   ```
+4. Document the shape in `docs/api-adapter.md`.
 
-## Conventions
+## Testing against real routers
 
-| Convention | Description |
-|------------|-------------|
-| **File locations** | `src/api/router.js` — core logic<br>`src/api/router/services.js` — service‑level helpers<br>`src/api/router/metrics.js` — bandwidth / process metrics<br>`src/api/router/auth.js` — auth state & login |
-| **Export style** | Named `export` functions (see existing files). |
-| **Error handling** | Throw descriptive `Error` strings; the UI catches them and displays warnings. |
-| **Env vars** | `VITE_ROUTER_ADDRESS`, `VITE_ROUTER_PASSWORD`, `VITE_ROUTER_AUTO_LOGIN` in `.env.local`. |
-| **Stability** | Do not change the ubus jsonrpc 2.0 payload format without a very good reason. |
-| **Proxy** | All frontend calls go through `/router-api/*`; the Vite middleware rewrites them. |
+- ImmortalWrt (JS LuCI2): `http://10.0.0.199`, root / (see `.env.local`).
+- Lean (Lua LuCI): `http://10.0.0.4` (CatWrt), session cookie needed — use the
+  opened Chrome tab (Chrome Relay) to probe endpoints or eval the adapter.
 
----
+Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
+`fetch` to rewrite `/router-api` → `http://<router>` and keep a tiny cookie jar
+(handle 302 manually: read `set-cookie`, then follow `location`).
 
-## Adding a New LuCI Endpoint
+## Debugging tips
 
-```ts
-// In services.js (or a new file)
-export async function fetchMyNewSetting() {
-  const payload = await fetchMaybeJson(resolveLuciPath('/my/new/path'))
-  // ...normalize / return
-}
-```
+| Symptom | Cause | Fix |
+|---------|-------|-----|
+| `登录失败：用户名或密码错误（ubus code 6）` | wrong password | check credentials |
+| `LuCI 登录请求失败（HTTP 403）` | form login rejected | wrong creds / locked out |
+| adapter detected as `luci2` on a Lean box | overview probe returned HTML | check `/cgi-bin/luci/admin/status/overview?status=1` returns JSON |
+| Lean WAN card all `-` | interface named `Wan` not `wan` | handled: fallback page `/admin/network/network/Wan` |
+| ImmortalWrt WAN card empty | VM has no `wan` iface | default-route interface used as uplink |
+| `iface_status` gives stub `{id,name}` | iface exists in uci but is down | `findInterfaceById` prefers entries with `rx_bytes` |
+| ubus `Access denied` (-32002) | method not in ACL | use an allowed object |
 
-- `resolveLuciPath` (from `auth.js`) prepends `/cgi-bin/luci/;stok=<stok>` if you have a valid stok, otherwise falls back to `/cgi-bin/luci`.
-- `fetchMaybeJson` (from `transport.js`) does the real HTTP fetch and JSON parsing; it also rewrites `set-cookie` paths.
-
----
-
-## Debugging Tips
-
-| Symptom | Likely cause | Fix |
-|---------|--------------|-----|
-| Login succeeds but API calls return 502 | `runtimeUbusSession` not set or expired | Call `loginRouter()` again, or check that the ubus endpoint is reachable. |
-| API returns 403 after login | Missing or wrong `stok` | Verify `loginLuci()` completed and `runtimeLuciStok` is populated. |
-| `set-cookie` not rewritten to `/router-api` | Vite plugin not active | Ensure `router-api-dynamic-proxy` is in `vite.config.js` plugins array. |
-| Address normalisation falls back to 10.0.0.199 | Empty or malformed address | Pass a valid IP or `http(s)://host` string. |
-
----
-
-## Owner & Handoff
-
-- **Current owner**: `miaoer` (the human user).
-- **Last significant change**: Initial dual‑path (ubus + luci) support, stok injection, address normalisation.
-- **Next planned work**: Add a `fetchRealtimeBandwidth()` wrapper that returns Mbps with automatic unit conversion (already partially in `metrics.js`), and a `fetchPackageDetails()` that filters by name prefix.
-
----
-
-## Change Log (auto‑maintained by the agent)
+## Changelog
 
 | Date | Change |
 |------|--------|
-| 2026‑12‑30 | Initial draft — dual‑path login, stok handling, address normalisation, Vite proxy docs. |
-| 2026‑12‑30 | Added error‑code table, FAQ, migration notes. |
-| 2026‑12‑30 | Updated with environment‑variable guide and FAQ. |
-
----
-
-*This file is managed by the Alma agent. Edits should follow the conventions above; when in doubt, look at the existing code in `src/api/router.js` for the exact patterns used.*
+| 2026-12-30 | Rewrite: split into `lua` (Lean Lua LuCI) + `luci2` (ImmortalWrt ubus) adapters, adapter auto-detection, shared transport/util/state modules. |
