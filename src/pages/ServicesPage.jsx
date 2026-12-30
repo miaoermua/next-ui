@@ -1,22 +1,13 @@
 import { useEffect, useState } from 'preact/hooks'
-import { CheckCircle2, XCircle } from 'lucide-react'
-import { fetchStartupEntries, fetchTopProcesses, setRouterAddress } from '../api/router'
+import {
+  fetchStartupEntries,
+  fetchTopProcesses,
+  setRouterAddress,
+  setStartupEntryEnabled,
+  setStartupEntryRunning
+} from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
-
-// Inline enabled/disabled marker for table rows.
-function EnabledTag({ enabled }) {
-  const Icon = enabled ? CheckCircle2 : XCircle
-  return (
-    <span
-      className={`inline-flex items-center gap-1 ${
-        enabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-zinc-500 dark:text-zinc-400'
-      }`}
-    >
-      <Icon size={13} className="shrink-0" />
-      {enabled ? '启用' : '禁用'}
-    </span>
-  )
-}
+import { Switch } from '../components/Switch'
 
 function TableSkeletonRows({ columns, rows = 6 }) {
   return Array.from({ length: rows }, (_, rowIndex) => (
@@ -30,22 +21,14 @@ function TableSkeletonRows({ columns, rows = 6 }) {
   ))
 }
 
-function ProcessTopCard({ processes, updatedAt, statusText, loading, onRefresh, initialLoading }) {
+function ProcessTopCard({ processes, updatedAt, statusText, loading, initialLoading }) {
   return (
     <section className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">系统进程</h3>
-          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">来源：/cgi-bin/luci/admin/status/processes（非自动刷新）</p>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">来源：/cgi-bin/luci/admin/status/processes</p>
         </div>
-        <button
-          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-          disabled={loading}
-          onClick={onRefresh}
-          type="button"
-        >
-          {loading ? '刷新中...' : '刷新列表'}
-        </button>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
@@ -77,7 +60,7 @@ function ProcessTopCard({ processes, updatedAt, statusText, loading, onRefresh, 
             ) : (
               <tr>
                 <td className="px-3 py-4 text-zinc-500 dark:text-zinc-400" colSpan={5}>
-                  暂无进程数据，点击“刷新列表”尝试读取。
+                  暂无进程数据，用顶栏刷新按钮尝试读取。
                 </td>
               </tr>
             )}
@@ -90,7 +73,7 @@ function ProcessTopCard({ processes, updatedAt, statusText, loading, onRefresh, 
   )
 }
 
-function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, initialLoading }) {
+function StartupItemsCard({ items, updatedAt, statusText, loading, initialLoading, onToggleItem, workingName }) {
   return (
     <section className="space-y-4 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -98,14 +81,6 @@ function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, in
           <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">启动项</h3>
           <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">来源：/cgi-bin/luci/admin/system/startup（静态抓取）</p>
         </div>
-        <button
-          className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-          disabled={loading}
-          onClick={onRefresh}
-          type="button"
-        >
-          {loading ? '刷新中...' : '刷新列表'}
-        </button>
       </div>
 
       <div className="overflow-x-auto rounded-lg border border-zinc-200 dark:border-zinc-700">
@@ -127,7 +102,23 @@ function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, in
                   <td className="px-3 py-2 font-medium text-zinc-900 dark:text-zinc-100">{item.priority}</td>
                   <td className="px-3 py-2">{item.name}</td>
                   <td className="px-3 py-2">
-                    <EnabledTag enabled={item.enabled} />
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        ariaLabel={`切换 ${item.name} 的启动状态`}
+                        enabled={item.enabled}
+                        onToggle={() => onToggleItem?.(item)}
+                        working={workingName === item.name}
+                      />
+                      <span
+                        className={
+                          item.enabled
+                            ? 'text-emerald-600 dark:text-emerald-400'
+                            : 'text-zinc-500 dark:text-zinc-400'
+                        }
+                      >
+                        {item.enabled ? '启用' : '禁用'}
+                      </span>
+                    </div>
                   </td>
                   <td className="px-3 py-2">{item.script || '-'}</td>
                 </tr>
@@ -135,7 +126,7 @@ function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, in
             ) : (
               <tr>
                 <td className="px-3 py-4 text-zinc-500 dark:text-zinc-400" colSpan={4}>
-                  暂无启动项数据，点击“刷新列表”尝试读取。
+                  暂无启动项数据，用顶栏刷新按钮尝试读取。
                 </td>
               </tr>
             )}
@@ -148,7 +139,7 @@ function StartupItemsCard({ items, updatedAt, statusText, loading, onRefresh, in
   )
 }
 
-export function ServicesPage({ credentials }) {
+export function ServicesPage({ credentials, refreshTick = 0, refreshMode = '5000' }) {
   const [topProcesses, setTopProcesses] = useState([])
   const [processesUpdatedAt, setProcessesUpdatedAt] = useState('')
   const [processesLoading, setProcessesLoading] = useState(false)
@@ -159,6 +150,7 @@ export function ServicesPage({ credentials }) {
   const [startupStatus, setStartupStatus] = useState('')
   const [processesLoaded, setProcessesLoaded] = useState(false)
   const [startupLoaded, setStartupLoaded] = useState(false)
+  const [startupWorkingName, setStartupWorkingName] = useState('')
 
   const loadTopProcesses = async () => {
     try {
@@ -215,9 +207,49 @@ export function ServicesPage({ credentials }) {
   }
 
   useEffect(() => {
+    if (refreshMode === 'off') {
+      setProcessesStatus('自动刷新已关闭，用顶栏刷新按钮手动加载。')
+      setStartupStatus('自动刷新已关闭，用顶栏刷新按钮手动加载。')
+      return
+    }
     loadTopProcesses()
     loadStartupItems()
-  }, [credentials.address])
+  }, [credentials.address, refreshMode])
+
+  // Global manual refresh from the top bar.
+  useEffect(() => {
+    if (!refreshTick) {
+      return
+    }
+    loadTopProcesses()
+    loadStartupItems()
+  }, [refreshTick])
+
+  // Toggle one startup entry with targeted single-field POSTs: turning it on
+  // enables it at boot and starts it now (保存并应用); turning it off stops it
+  // and disables it at boot. Nothing else in the router config is touched.
+  const handleToggleStartupItem = async (item) => {
+    setStartupWorkingName(item.name)
+    setStartupStatus('')
+
+    try {
+      if (item.enabled) {
+        await setStartupEntryRunning(item.name, 'stop')
+        await setStartupEntryEnabled(item.name, false)
+        await loadStartupItems()
+        setStartupStatus(`已停用 ${item.name}`)
+      } else {
+        await setStartupEntryEnabled(item.name, true)
+        await setStartupEntryRunning(item.name, 'start')
+        await loadStartupItems()
+        setStartupStatus(`已启用 ${item.name}`)
+      }
+    } catch (error) {
+      setStartupStatus(error?.message || `切换 ${item.name} 失败`)
+    } finally {
+      setStartupWorkingName('')
+    }
+  }
 
   return (
     <section className="space-y-6">
@@ -235,7 +267,6 @@ export function ServicesPage({ credentials }) {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <ProcessTopCard
           loading={processesLoading}
-          onRefresh={loadTopProcesses}
           processes={topProcesses}
           initialLoading={!processesLoaded && processesLoading}
           statusText={processesStatus}
@@ -245,7 +276,8 @@ export function ServicesPage({ credentials }) {
         <StartupItemsCard
           items={startupItems}
           loading={startupLoading}
-          onRefresh={loadStartupItems}
+          onToggleItem={handleToggleStartupItem}
+          workingName={startupWorkingName}
           initialLoading={!startupLoaded && startupLoading}
           statusText={startupStatus}
           updatedAt={startupUpdatedAt}

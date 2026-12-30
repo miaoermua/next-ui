@@ -1,13 +1,18 @@
 import { useEffect, useState } from 'preact/hooks'
-import { PowerOff } from 'lucide-react'
+import { ArrowUpRight, PowerOff } from 'lucide-react'
 import {
   fetchInterfaceStatusBatch,
   fetchOpenClashConnStatus,
   fetchOpenClashSettings,
   fetchOpenClashToolbarStatus,
-  setRouterAddress
+  fetchStartupEntries,
+  enableOpenClashConfig,
+  setRouterAddress,
+  setStartupEntryEnabled,
+  setStartupEntryRunning
 } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+import { Switch } from '../components/Switch'
 import { formatUptime } from '../utils/format'
 
 const CHART_SERIES_LENGTH = 240
@@ -105,7 +110,7 @@ function getPointByClientX(event, series, width, points = series.length) {
     x
   }
 }
-function VpnTrafficCard({ iface, downSeries, upSeries }) {
+function VpnTrafficCard({ iface, downSeries, upSeries, serviceSwitch }) {
   const width = 480
   const height = 180
   const [hoverPoint, setHoverPoint] = useState(null)
@@ -151,7 +156,17 @@ function VpnTrafficCard({ iface, downSeries, upSeries }) {
             </span>
           </div>
         </div>
-        <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">最近 {downSeries.length} 个采样点</span>
+        <div className="flex items-center gap-2">
+          {serviceSwitch ? (
+            <Switch
+              ariaLabel={`切换 ${iface.label} 服务`}
+              enabled={serviceSwitch.enabled}
+              onToggle={serviceSwitch.onToggle}
+              working={serviceSwitch.working}
+            />
+          ) : null}
+          <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">最近 {downSeries.length} 个采样点</span>
+        </div>
       </div>
 
       <ChartCanvas>
@@ -220,7 +235,7 @@ function VpnCardSkeleton() {
   )
 }
 
-function OpenClashStatusCard({ status, loading, error, enabled, zashboardUrl, luciSettingsUrl }) {
+function OpenClashStatusCard({ status, loading, error, enabled, working, onToggle, zashboardUrl, luciSettingsUrl }) {
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -230,23 +245,31 @@ function OpenClashStatusCard({ status, loading, error, enabled, zashboardUrl, lu
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           <a
-            className="rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="inline-flex items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
             href={zashboardUrl}
             rel="noreferrer"
             target="_blank"
             title={zashboardUrl === '#' ? '请先确认路由器地址、端口与密钥' : zashboardUrl}
           >
             OpenClash Zashboard 入口
+            <ArrowUpRight className="h-3 w-3" />
           </a>
           <a
-            className="rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="inline-flex items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
             href={luciSettingsUrl}
             rel="noreferrer"
             target="_blank"
             title={luciSettingsUrl === '#' ? '请先确认路由器地址' : luciSettingsUrl}
           >
             OpenClash 设置页
+            <ArrowUpRight className="h-3 w-3" />
           </a>
+          <Switch
+            ariaLabel="切换 OpenClash 启用状态"
+            enabled={enabled}
+            onToggle={onToggle}
+            working={working}
+          />
           <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
             {loading ? '刷新中' : '已刷新'}
           </span>
@@ -261,7 +284,7 @@ function OpenClashStatusCard({ status, loading, error, enabled, zashboardUrl, lu
           <div className="min-w-0">
             <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">未开启</p>
             <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-              OpenClash 主开关未启用，无运行数据。可在路由器的 OpenClash 设置页开启后刷新。
+              OpenClash 未启用，无运行数据。打开右上角开关即可启用并应用。
             </p>
           </div>
         </div>
@@ -308,7 +331,7 @@ function OpenClashStatusCard({ status, loading, error, enabled, zashboardUrl, lu
   )
 }
 
-export function VpnPage({ credentials, authState }) {
+export function VpnPage({ credentials, authState, refreshTick = 0, refreshMode = '5000' }) {
   const [ifaceCards, setIfaceCards] = useState([])
   const [statusText, setStatusText] = useState('')
   const [loading, setLoading] = useState(false)
@@ -323,6 +346,14 @@ export function VpnPage({ credentials, authState }) {
     dashboardPort: '-',
     dashboardSecret: ''
   })
+  // Boot (init.d) state per VPN service from the startup list:
+  // { easytier, tailscale, openclash } → true | false | null (unknown).
+  const [vpnBootStates, setVpnBootStates] = useState({
+    easytier: null,
+    tailscale: null,
+    openclash: null
+  })
+  const [workingService, setWorkingService] = useState('')
 
   const loadVpnData = async () => {
     try {
@@ -440,6 +471,66 @@ export function VpnPage({ credentials, authState }) {
     }
   }
 
+  // Reads the boot (init.d) state of the VPN services from the startup list.
+  const loadVpnServiceStates = async () => {
+    try {
+      setRouterAddress(credentials.address)
+      const payload = await fetchStartupEntries(300)
+      const byName = {}
+      for (const item of payload.items) byName[String(item.name).toLowerCase()] = Boolean(item.enabled)
+      setVpnBootStates({
+        easytier: byName.easytier ?? null,
+        tailscale: byName.tailscale ?? null,
+        openclash: byName.openclash ?? null
+      })
+    } catch {
+      // Boot state stays unknown; switches fall back to optimistic display.
+      setVpnBootStates({ easytier: null, tailscale: null, openclash: null })
+    }
+  }
+
+  // Targeted toggles — each action is a single-field POST to LuCI, so no
+  // other pending config changes get committed.
+  //   on:  enable at boot + apply now (start / OpenClash switch_config)
+  //   off: stop now + disable at boot
+  const toggleVpnService = async (key, nextOn) => {
+    setWorkingService(key)
+    setStatusText('')
+    setOpenClashError('')
+
+    try {
+      if (key === 'openclash') {
+        if (nextOn) {
+          // switch_config writes uci enable=1 and restarts with the CURRENT
+          // config file — the only targeted way to flip the main switch.
+          await enableOpenClashConfig()
+          await setStartupEntryEnabled('openclash', true)
+        } else {
+          await setStartupEntryRunning('openclash', 'stop')
+          await setStartupEntryEnabled('openclash', false)
+        }
+        await loadOpenClashStatus()
+      } else {
+        const service = key === 'easytier' ? 'easytier' : 'tailscale'
+        if (nextOn) {
+          await setStartupEntryEnabled(service, true)
+          await setStartupEntryRunning(service, 'start')
+        } else {
+          await setStartupEntryRunning(service, 'stop')
+          await setStartupEntryEnabled(service, false)
+        }
+      }
+      await loadVpnServiceStates()
+      setStatusText(nextOn ? `已开启 ${key === 'openclash' ? 'OpenClash' : key}` : `已关闭 ${key === 'openclash' ? 'OpenClash' : key}`)
+    } catch (error) {
+      const message = error?.message || `切换 ${key} 失败`
+      if (key === 'openclash') setOpenClashError(message)
+      else setStatusText(message)
+    } finally {
+      setWorkingService('')
+    }
+  }
+
   const normalizedAddress = String(credentials.address || '')
     .replace(/^https?:\/\//i, '')
     .replace(/\/$/, '')
@@ -456,6 +547,9 @@ export function VpnPage({ credentials, authState }) {
   const luciOpenClashSettingsUrl = normalizedAddress
     ? `http://${normalizedAddress}/cgi-bin/luci/admin/services/openclash/settings/`
     : '#'
+  // OpenClash is "on" only when neither the boot state nor the uci main
+  // switch says off (unknown counts as on, so a failed probe doesn't lie).
+  const openClashSwitchOn = vpnBootStates.openclash !== false && openClashEnabled !== false
 
   useEffect(() => {
     if (!authState.authenticated || !authState.luciAuthenticated) {
@@ -465,19 +559,42 @@ export function VpnPage({ credentials, authState }) {
       setOpenClashAvailable(false)
       setOpenClashEnabled(null)
       setOpenClashSettings({ dashboardPort: '-', dashboardSecret: '' })
+      setVpnBootStates({ easytier: null, tailscale: null, openclash: null })
+      return
+    }
+
+    if (refreshMode === 'off') {
+      setStatusText('自动刷新已关闭，用顶栏刷新按钮手动加载。')
       return
     }
 
     loadVpnData()
     loadOpenClashStatus()
+    loadVpnServiceStates()
+
+    // Auto-refresh speed comes from the settings menu; 0 = read once / off.
+    const refreshInterval = refreshMode === '1000' ? 1000 : refreshMode === '5000' ? 5000 : 0
+    if (!refreshInterval) {
+      return undefined
+    }
 
     const timer = window.setInterval(() => {
       loadVpnData()
       loadOpenClashStatus()
-    }, 2000)
+    }, refreshInterval)
 
     return () => window.clearInterval(timer)
-  }, [authState.authenticated, authState.luciAuthenticated, credentials.address])
+  }, [authState.authenticated, authState.luciAuthenticated, credentials.address, refreshMode])
+
+  // Global manual refresh from the top bar.
+  useEffect(() => {
+    if (!refreshTick) {
+      return
+    }
+    loadVpnData()
+    loadOpenClashStatus()
+    loadVpnServiceStates()
+  }, [refreshTick])
 
   return (
     <section className="space-y-6">
@@ -492,28 +609,19 @@ export function VpnPage({ credentials, authState }) {
             </div>
           )}
         </div>
-        <button
-          className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-          disabled={loading || openClashLoading}
-          onClick={() => {
-            loadVpnData()
-            loadOpenClashStatus()
-          }}
-          type="button"
-        >
-          {loading || openClashLoading ? '刷新中...' : '刷新 VPN 数据'}
-        </button>
       </div>
 
       {!loadedOnce && openClashLoading ? (
         <VpnCardSkeleton />
       ) : openClashAvailable ? (
         <OpenClashStatusCard
-          enabled={openClashEnabled}
+          enabled={openClashSwitchOn}
           error={openClashError}
           loading={openClashLoading}
           luciSettingsUrl={luciOpenClashSettingsUrl}
+          onToggle={() => toggleVpnService('openclash', !openClashSwitchOn)}
           status={openClash}
+          working={workingService === 'openclash'}
           zashboardUrl={openClashZashboardUrl}
         />
       ) : null}
@@ -534,14 +642,23 @@ export function VpnPage({ credentials, authState }) {
         </div>
       ) : ifaceCards.length ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          {ifaceCards.map((iface) => (
-            <VpnTrafficCard
-              key={iface.id}
-              downSeries={iface.downSeries}
-              iface={iface}
-              upSeries={iface.upSeries}
-            />
-          ))}
+          {ifaceCards.map((iface) => {
+            const serviceKey = String(iface.id || '').toLowerCase() === 'easytier' ? 'easytier' : 'tailscale'
+            const bootEnabled = vpnBootStates[serviceKey]
+            return (
+              <VpnTrafficCard
+                key={iface.id}
+                downSeries={iface.downSeries}
+                iface={iface}
+                serviceSwitch={{
+                  enabled: bootEnabled !== false,
+                  onToggle: () => toggleVpnService(serviceKey, !(bootEnabled !== false)),
+                  working: workingService === serviceKey
+                }}
+                upSeries={iface.upSeries}
+              />
+            )
+          })}
         </div>
       ) : (
         <section className="rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400">
@@ -549,7 +666,16 @@ export function VpnPage({ credentials, authState }) {
         </section>
       )}
 
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{statusText || 'VPN 数据每 2 秒自动刷新一次。'}</p>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        {statusText ||
+          (refreshMode === '1000'
+            ? 'VPN 数据每 1 秒自动刷新一次。'
+            : refreshMode === '5000'
+              ? 'VPN 数据每 5 秒自动刷新一次。'
+              : refreshMode === 'once'
+                ? 'VPN 数据只读一次，用顶栏刷新按钮手动更新。'
+                : '自动刷新已关闭，用顶栏刷新按钮手动加载。')}
+      </p>
     </section>
   )
 }

@@ -387,7 +387,6 @@ function ConnectionsWaveCard({ series }) {
 function TrafficTrendCard({ downSeries, upSeries }) {
   const width = 480
   const height = 180
-  const [hoverPoint, setHoverPoint] = useState(null)
   const currentDown = downSeries[downSeries.length - 1] ?? 0
   const currentUp = upSeries[upSeries.length - 1] ?? 0
   const bounds = getSeriesBounds([downSeries, upSeries])
@@ -396,36 +395,28 @@ function TrafficTrendCard({ downSeries, upSeries }) {
   const upPath = createLinePath(upSeries, width, height, bounds.min, bounds.max)
   const downAreaPath = createAreaPath(downSeries, width, height, bounds.min, bounds.max)
 
-  const handleMove = (event) => {
-    const point = getPointByClientX(event, downSeries, width)
-    if (!point) {
-      setHoverPoint(null)
-      return
-    }
-
-    setHoverPoint({
-      ...point,
-      down: Number(downSeries[point.index] || 0),
-      up: Number(upSeries[point.index] || 0)
-    })
-  }
-
-  const handleLeave = () => setHoverPoint(null)
-
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
       <div className="mb-4 flex items-start justify-between gap-4">
         <div>
           <p className="text-sm text-zinc-500 dark:text-zinc-400">流量走势图</p>
-          <div className="mt-2 flex items-center gap-4 text-xs">
-            <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
-              <span className="h-2 w-2 rounded-full bg-sky-500" />
-              下行 {formatRate(currentDown)}
-            </span>
-            <span className="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-200">
-              <span className="h-2 w-2 rounded-full bg-violet-500" />
-              上行 {formatRate(currentUp)}
-            </span>
+          {/* Same stat language as the connections card: label row + big value,
+              so both charts start at the same height. */}
+          <div className="mt-1 flex items-end gap-6">
+            <div>
+              <p className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="h-2 w-2 rounded-full bg-sky-500" />
+                下行
+              </p>
+              <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{formatRate(currentDown)}</p>
+            </div>
+            <div>
+              <p className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <span className="h-2 w-2 rounded-full bg-violet-500" />
+                上行
+              </p>
+              <p className="mt-1 text-2xl font-semibold text-zinc-900 dark:text-zinc-100">{formatRate(currentUp)}</p>
+            </div>
           </div>
         </div>
         <span className="rounded-full bg-zinc-100 px-2.5 py-1 text-xs text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">最近 {downSeries.length} 个采样点</span>
@@ -442,33 +433,8 @@ function TrafficTrendCard({ downSeries, upSeries }) {
           <path d={downAreaPath} fill="url(#trafficFill)" />
           <path d={downPath} fill="none" stroke="#0ea5e9" strokeWidth="2" />
           <path d={upPath} fill="none" stroke="#8b5cf6" strokeWidth="2" />
-
-          {hoverPoint ? (
-            <line
-              x1={hoverPoint.x}
-              x2={hoverPoint.x}
-              y1={10}
-              y2={height - 10}
-              stroke="#64748b"
-              strokeDasharray="4 4"
-              strokeWidth="1"
-            />
-          ) : null}
         </svg>
-
-        <div
-          className="absolute inset-0"
-          onMouseLeave={handleLeave}
-          onMouseMove={handleMove}
-        />
-
-        {hoverPoint ? (
-          <div className="pointer-events-none absolute left-3 top-3 rounded-md bg-zinc-900/90 px-2 py-1 text-xs text-white dark:bg-zinc-100/90 dark:text-zinc-900">
-            采样 #{hoverPoint.index + 1} · 下行 {formatRate(hoverPoint.down)} · 上行 {formatRate(hoverPoint.up)}
-          </div>
-        ) : null}
       </ChartCanvas>
-      <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">鼠标悬停可查看指定采样点的上下行速率。</p>
     </section>
   )
 }
@@ -559,7 +525,7 @@ function Devices6Card({ items }) {
   )
 }
 
-export function DashboardPage({ authState, credentials }) {
+export function DashboardPage({ authState, credentials, refreshTick = 0, refreshMode = '5000' }) {
   const [liveConnections, setLiveConnections] = useState(CONNECTION_SERIES)
   const [liveDown, setLiveDown] = useState(TRAFFIC_DOWN_SERIES)
   const [liveUp, setLiveUp] = useState(TRAFFIC_UP_SERIES)
@@ -575,6 +541,14 @@ export function DashboardPage({ authState, credentials }) {
     let staticPending = false
 
     if (!authState.authenticated) {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    // Auto-refresh off: no background sampling at all; top-bar refresh re-runs
+    // this effect (refreshTick is in the deps) for a one-off reload.
+    if (refreshMode === 'off') {
       return () => {
         cancelled = true
       }
@@ -717,15 +691,17 @@ export function DashboardPage({ authState, credentials }) {
     updateDynamicMetrics()
     updateStaticMetrics()
 
-    const dynamicTimer = window.setInterval(updateDynamicMetrics, 1800)
-    const staticTimer = window.setInterval(updateStaticMetrics, 15_000)
+    // Auto-refresh speed comes from the settings menu; 0 = read once.
+    const refreshInterval = refreshMode === '1000' ? 1000 : refreshMode === '5000' ? 5000 : 0
+    const dynamicTimer = refreshInterval ? window.setInterval(updateDynamicMetrics, refreshInterval) : 0
+    const staticTimer = refreshInterval ? window.setInterval(updateStaticMetrics, 15_000) : 0
 
     return () => {
       cancelled = true
       window.clearInterval(dynamicTimer)
       window.clearInterval(staticTimer)
     }
-  }, [authState.authenticated])
+  }, [authState.authenticated, refreshMode, refreshTick])
 
   const connectionWindow = useMemo(() => liveConnections, [liveConnections])
   const downWindow = useMemo(() => liveDown, [liveDown])

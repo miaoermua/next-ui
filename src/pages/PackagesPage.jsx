@@ -5,7 +5,7 @@ import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
 function clamp(value, min, max) {
   return Math.min(max, Math.max(min, value))
 }
-export function InstalledPackagesPage() {
+export function InstalledPackagesPage({ refreshTick = 0, refreshMode = '5000' }) {
   const [packages, setPackages] = useState([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(false)
@@ -57,8 +57,20 @@ export function InstalledPackagesPage() {
   }
 
   useEffect(() => {
+    if (refreshMode === 'off') {
+      setStatusText('自动刷新已关闭，用顶栏刷新按钮手动加载。')
+      return
+    }
     loadPackages()
-  }, [])
+  }, [refreshMode])
+
+  // Global manual refresh from the top bar.
+  useEffect(() => {
+    if (!refreshTick) {
+      return
+    }
+    loadPackages()
+  }, [refreshTick])
 
   const filteredItems = useMemo(() => {
     const keyword = query.trim().toLowerCase()
@@ -136,14 +148,6 @@ export function InstalledPackagesPage() {
             type="text"
             value={query}
           />
-          <button
-            className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-            disabled={loading}
-            onClick={loadPackages}
-            type="button"
-          >
-            {loading ? '刷新中...' : '刷新列表'}
-          </button>
         </div>
 
         <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">

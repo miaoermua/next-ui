@@ -1,11 +1,19 @@
 import { useEffect, useState } from 'preact/hooks'
+import { ArrowUpRight } from 'lucide-react'
 import {
   fetchDhcpLanIpv6Config,
   fetchInterfaceStatusByName,
   fetchNetworkLanConfig,
-  fetchNetworkWanConfig
+  fetchNetworkWanConfig,
+  fetchStartupEntries,
+  fetchTopProcesses,
+  fetchUpnpMappings,
+  getRouterAuthState,
+  setStartupEntryEnabled,
+  setStartupEntryRunning
 } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+import { Switch } from '../components/Switch'
 
 
 function ConfigCardSkeleton({ lines = 8 }) {
@@ -55,7 +63,84 @@ function SelectField({ label, value, onChange, options }) {
   )
 }
 
-export function NetworkSettingsPage() {
+// UPnP service card: running state from the process table, boot state from
+// the startup list (miniupnpd). The switch reuses the targeted startup
+// buttons (enable/disable + start/stop) — never a full-form save.
+function UpnpCard({ state, loading, error, working, onToggle, luciUrl }) {
+  return (
+    <section className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">UPnP</h3>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">来源：进程表 + 启动项（miniupnpd）</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <a
+            className="inline-flex items-center gap-1 rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            href={luciUrl}
+            rel="noreferrer"
+            target="_blank"
+            title={luciUrl}
+          >
+            LuCI UPnP 配置页
+            <ArrowUpRight className="h-3 w-3" />
+          </a>
+          {state.installed && (
+            <Switch
+              ariaLabel="切换 miniupnpd 启用与运行"
+              enabled={state.enabled}
+              working={working}
+              onToggle={onToggle}
+            />
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <Skeleton className="h-4 w-40" />
+      ) : error ? (
+        <p className="text-xs text-red-600 dark:text-red-400">{error}</p>
+      ) : !state.installed ? (
+        <p className="text-xs text-zinc-500 dark:text-zinc-400">未安装 miniupnpd，启动列表中没有该项。</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`rounded-full border px-2.5 py-1 font-medium ${
+              state.running === null
+                ? 'border-zinc-300 text-zinc-600 dark:border-zinc-600 dark:text-zinc-300'
+                : state.running
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                  : 'border-zinc-300 text-zinc-600 dark:border-zinc-600 dark:text-zinc-300'
+            }`}
+          >
+            {state.running === null ? '运行状态未知' : state.running ? '运行中' : '未运行'}
+          </span>
+          <span
+            className={`rounded-full border px-2.5 py-1 font-medium ${
+              state.enabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                : 'border-zinc-300 text-zinc-600 dark:border-zinc-600 dark:text-zinc-300'
+            }`}
+          >
+            {state.enabled ? '已启用' : '未启用'}
+          </span>
+          {state.mappingsInstalled && (
+            <>
+              <span className="rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">
+                TCP {state.tcpCount ?? 0}
+              </span>
+              <span className="rounded-full border border-zinc-300 px-2.5 py-1 font-medium text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">
+                UDP {state.udpCount ?? 0}
+              </span>
+            </>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
+
+export function NetworkSettingsPage({ refreshTick = 0, refreshMode = '5000' }) {
   const [lanConfig, setLanConfig] = useState({
     protocol: '-',
     ipv4: '-',
@@ -89,10 +174,72 @@ export function NetworkSettingsPage() {
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [statusText, setStatusText] = useState('')
   const [updatedAt, setUpdatedAt] = useState('')
+  const [upnp, setUpnp] = useState({
+    installed: false,
+    enabled: false,
+    running: null,
+    mappingsInstalled: false,
+    tcpCount: 0,
+    udpCount: 0
+  })
+  const [upnpLoading, setUpnpLoading] = useState(true)
+  const [upnpError, setUpnpError] = useState('')
+  const [upnpWorking, setUpnpWorking] = useState(false)
+
+  const loadUpnpState = async () => {
+    setUpnpLoading(true)
+    try {
+      const [entries, procs, mappings] = await Promise.all([
+        fetchStartupEntries(300),
+        fetchTopProcesses().catch(() => null),
+        fetchUpnpMappings().catch(() => ({ installed: false, mappings: [] }))
+      ])
+      const entry = (entries.items || []).find(
+        (item) => String(item.name || '').toLowerCase() === 'miniupnpd'
+      )
+      const list = Array.isArray(mappings?.mappings) ? mappings.mappings : []
+      setUpnp({
+        installed: Boolean(entry),
+        enabled: entry ? Boolean(entry.enabled) : false,
+        running: procs
+          ? procs.items.some((proc) =>
+              String(proc.command || proc.name || '').includes('miniupnpd')
+            )
+          : null,
+        mappingsInstalled: Boolean(mappings?.installed),
+        tcpCount: list.filter((item) => item.proto === 'TCP').length,
+        udpCount: list.filter((item) => item.proto === 'UDP').length
+      })
+      setUpnpError('')
+    } catch (err) {
+      setUpnpError(err?.message || 'UPnP 状态读取失败')
+    } finally {
+      setUpnpLoading(false)
+    }
+  }
+
+  const toggleUpnp = async (nextOn) => {
+    setUpnpWorking(true)
+    try {
+      if (nextOn) {
+        await setStartupEntryEnabled('miniupnpd', true)
+        await setStartupEntryRunning('miniupnpd', 'start')
+      } else {
+        await setStartupEntryRunning('miniupnpd', 'stop')
+        await setStartupEntryEnabled('miniupnpd', false)
+      }
+      await loadUpnpState()
+    } catch (err) {
+      setUpnpError(err?.message || '切换 miniupnpd 失败')
+    } finally {
+      setUpnpWorking(false)
+    }
+  }
 
   const loadNetworkConfig = async () => {
     setLoading(true)
     setStatusText('')
+    loadUpnpState() // parallel, own error/loading state
 
     try {
       const [lan, wan, lanStatus, lanIpv6] = await Promise.all([
@@ -152,13 +299,32 @@ export function NetworkSettingsPage() {
   }
 
   useEffect(() => {
+    if (refreshMode === 'off') {
+      setStatusText('自动刷新已关闭，用顶栏刷新按钮手动加载。')
+      return
+    }
     loadNetworkConfig()
-  }, [])
+  }, [refreshMode])
+
+  // Global manual refresh from the top bar.
+  useEffect(() => {
+    if (!refreshTick) {
+      return
+    }
+    loadNetworkConfig()
+  }, [refreshTick])
+
+  const normalizedAddress = String(getRouterAuthState().address || '')
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/$/, '')
+  const upnpLuciUrl = normalizedAddress
+    ? `http://${normalizedAddress}/cgi-bin/luci/admin/services/upnp`
+    : '#'
 
   return (
     <section className="space-y-6">
       <div>
-        <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">网络设置</h2>
+        <h2 className="text-2xl font-semibold text-zinc-900 dark:text-zinc-100">网络</h2>
         {loadedOnce ? (
           <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">来自 LuCI 网络接口页（LAN/WAN）</p>
         ) : (
@@ -206,6 +372,15 @@ export function NetworkSettingsPage() {
               </p>
             </section>
 
+            <UpnpCard
+              state={upnp}
+              loading={upnpLoading}
+              error={upnpError}
+              working={upnpWorking}
+              onToggle={() => toggleUpnp(!upnp.enabled)}
+              luciUrl={upnpLuciUrl}
+            />
+
             <section className="space-y-3 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">LAN IPv6（DHCP/RA/NDP）</h3>
               <p className="text-sm text-zinc-700 dark:text-zinc-200">Designated master：{lanIpv6Config.designatedMaster}</p>
@@ -229,14 +404,6 @@ export function NetworkSettingsPage() {
         <p className="text-xs text-zinc-500 dark:text-zinc-400">
           {statusText || `上次更新时间：${updatedAt || '--:--:--'}`}
         </p>
-        <button
-          className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-          disabled={loading}
-          onClick={loadNetworkConfig}
-          type="button"
-        >
-          {loading ? '刷新中...' : '刷新配置'}
-        </button>
       </div>
     </section>
   )
