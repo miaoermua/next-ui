@@ -43,6 +43,18 @@ Pages import from `../api/router` only — never from the adapter files.
 - OpenClash "is it on?": `toolbar_show` returns all zeros both when stopped and
   when idle — use `fetchOpenClashConnStatus()` (`conn_status` endpoint, `clash`
   = uci main switch) to tell 未开启 from real data.
+- **Writes are targeted single-field actions, never full-form saves** — pending
+  config changes elsewhere must never be committed with them. Startup entries:
+  CBI button POST needs `token` + `cbi.submit=1` (rejected-but-200 without, so
+  refetch to verify). OpenClash ON: `switch_config` with the ACTIVE config;
+  OFF has no clean uci action — stop + boot-disable only. See
+  docs/api-adapter.md "Write operations".
+- Adapter detection is lazy at dispatch (`ensureAdapter`): a cookie-only
+  session without `loginRouter` must still fingerprint correctly — never let
+  a null `adapterMode` fall through to the ubus adapter silently.
+- CBI checkbox pages (socat/turboacc): repack the FULL form incl. the hidden
+  `cbi.cbe.<name>` companions when writing — partial POSTs and missing
+  companions wipe other checkboxes. See docs/api-adapter.md.
 
 ## Adding a new fetch
 
@@ -87,3 +99,7 @@ session probe is the success criterion, not the redirect itself.
 |------|--------|
 | 2026-12-30 | Rewrite: split into `lua-luci` (Lean Lua LuCI) + `js-luci2` (ImmortalWrt ubus) adapters, adapter auto-detection, shared transport/util/state modules. |
 | 2026-12-30 | Add `fetchOpenClashConnStatus()` (both adapters): OpenClash main-switch signal so the VPN page shows 未开启 instead of zero data when stopped. |
+| 2026-12-30 | Add targeted write ops: `setStartupEntryEnabled`/`setStartupEntryRunning` (CBI button POST w/ CSRF token) + `fetchOpenClashConfigName`/`enableOpenClashConfig`; VPN & Services pages get interactive switches. Verified on CatWrt (uugamebooster toggle round-trip; switch_config error branch). |
+| 2026-12-30 | Lazy adapter detection (`ensureAdapter`) so cookie-only sessions without login fingerprint correctly; UPnP card on the network page (miniupnpd running + boot state + switch); nav label 网络设置 → 网络; ArrowUpRight marks on new-page entries. |
+| 2026-12-30 | Socat + Turbo ACC cards on the plugins page (display + switches). CBI writes repack the whole form incl. `cbi.cbe.*` companions (partial POSTs wipe checkboxes); round-trip verified on CatWrt. |
+| 2026-12-30 | Unified top-bar refresh + auto-refresh speed setting (once/1s/5s/off) + hidden diagnostics; fixed network page: WAN section page is case-sensitive `/Wan`; UPnP card shows active TCP/UDP mapping counts via `/admin/services/upnp/status`. |

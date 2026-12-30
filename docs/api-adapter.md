@@ -31,6 +31,14 @@ Fingerprint `GET /cgi-bin/luci/` (works unauthenticated on both):
 
 Fallback (ambiguous page): probe `/admin/status/overview?status=1` — JSON object → `lua-luci`, HTML → `js-luci2`.
 
+Detection is **lazy at dispatch time**: `ensureAdapter()` fingerprints the
+router the first time any fetch runs while `adapterMode` is still null — e.g.
+when the app reuses an existing browser cookie session and no `loginRouter`
+has run in this page instance. Without it, every fetch would silently fall
+back to the ubus adapter (`js-luci2`) and read empty data on Lua LuCI
+routers. Verified on CatWrt: cookie-only session, no login → first dispatch
+fingerprints `lua-luci` and returns real LAN config.
+
 ## Login flow (`loginRouter(username, password)`)
 
 1. **Detect the adapter** from the login page fingerprint (before logging in).
@@ -74,8 +82,11 @@ All functions are exported from `src/api/router.js`:
   `fetchDhcpLanIpv6Config`, `fetchInterfaceStatusByName`,
   `fetchInterfaceStatusBatch`, `fetchPublicNetworkAddresses`
 - plugins: `fetchOpenClashToolbarStatus`, `fetchOpenClashConnStatus`,
-  `fetchOpenClashSettings`, `fetchAdGuardHomeConfig`, `fetchAdGuardHomeStatus`,
-  `fetchDdnsGoConfig`, `fetchDdnsGoStatus`, `fetchAppFilterStatus`
+  `fetchOpenClashSettings`, `fetchOpenClashConfigName`, `enableOpenClashConfig`,
+  `fetchAdGuardHomeConfig`, `fetchAdGuardHomeStatus`, `fetchDdnsGoConfig`,
+  `fetchDdnsGoStatus`, `fetchAppFilterStatus`
+- writes (targeted actions, never full-form saves): `setStartupEntryEnabled`,
+  `setStartupEntryRunning` — see "Write operations" below
 
 ### `fetchOverviewStatus()` shape
 
@@ -137,6 +148,91 @@ All functions are exported from `src/api/router.js`:
 - Plugin configs read through `uci.get` (`openclash.config`, `AdGuardHome`,
   `ddns-go`); service state from `service.list`. Missing plugins return empty
   defaults instead of throwing.
+
+## Write operations
+
+All writes are **targeted single-field actions** — they never POST a whole CBI
+form, so pending config changes made elsewhere are never committed along with
+them (hard requirement from the user: 不要保存并应用其他东西).
+
+### Startup entries (`lua-luci` only)
+
+`setStartupEntryEnabled(name, enabled)` / `setStartupEntryRunning(name, action)`
+drive `/admin/system/startup`. The page is a CBI table where each row has
+submit buttons named `cbid.table.<idx>.<name>.<field>`:
+
+- `endisable` — the button LABEL is the current state (启用 = enabled,
+  停用 = disabled); the server-side `write` handler TOGGLES based on current
+  state and ignores the submitted value. The adapter reads the label, skips
+  the POST when already in the target state (`changed: false`), else POSTs
+  the single field.
+- `start` / `stop` / `restart` — run `/etc/init.d/<name> <action>` directly.
+
+Newer LuCI (git-25.x) requires the page's hidden CSRF `token` plus
+`cbi.submit=1` on CBI form POSTs; without them the dispatch is rejected but
+still answers HTTP 200 with the re-rendered page — so **callers must verify by
+refetching**, never trust the POST response alone. Verified on CatWrt
+(10.0.0.4) by toggling `uugamebooster` off and back on.
+
+`js-luci2`: the JS LuCI startup page is RPC/token based and the default ubus
+ACL has no init.d method, so both functions throw a clear
+"暂不支持" error (the read-only list via `rc.list` still works).
+
+### OpenClash main switch
+
+- ON: `enableOpenClashConfig()` — `fetchOpenClashConfigName()` returns
+  `{ activeConfig, configFiles }` (`config_name` is the file list,
+  `config_path` is the ACTIVE basename). Then POST `switch_config` with
+  `config_name=<activeConfig>`: writes `uci openclash.config.enable=1`,
+  commits, and restarts in the background. This is the ONLY targeted action
+  that flips the main switch — `start_service` refuses to run while
+  `enable != 1`. Controller actions do NOT need the CSRF token (they answer
+  JSON directly); the error branch was verified with a nonexistent config
+  name (`{status:"error", message:"Config file does not exist: ..."}`), zero
+  side effects.
+- OFF: no clean action writes `enable=0` (`restore` copies the backup config
+  over the live one — destructive, do not use). So OFF = startup `stop` +
+  `endisable` disable: the service stops and won't autostart after reboot;
+  the uci flag stays 1 (documented limitation).
+- The VPN page therefore treats OpenClash "on" as `boot state && uci enabled`
+  and shows 未开启 otherwise.
+
+### CBI checkbox pages (socat / turboacc)
+
+Pages like `/admin/network/socat` and `/admin/network/turboacc` have no
+action endpoints; control means submitting the CBI form. Two hard-won rules
+(verified on CatWrt by round-tripping every flag):
+
+1. **Never partial-POST.** Options missing from the POST are written as
+   empty, so a single-field POST wipes the rest of the form. We repack a
+   faithful save: every currently-checked checkbox keeps its value, unchecked
+   ones stay out, text values / selected options / hidden value mirrors
+   (`id="cbid.…"` without `name`, e.g. socat rule ports) are echoed back
+   unchanged, only the target field is overridden.
+2. **Always submit the `cbi.cbe.<name>` hidden companions.** LuCI renders one
+   per checkbox; without them the dispatcher zeroes the entire checkbox set
+   even when the checkboxes themselves are submitted. `parseCbiFormState`
+   collects them, `repackCbiSubmission` sends them first.
+
+Functions: `fetchSocatConfig` / `setSocatEnabled` / `setSocatRuleEnabled`,
+`fetchTurboAccConfig` / `setTurboAccOption`. On `js-luci2` the pages do not
+exist: reads return 未安装 defaults, writes throw a clear message.
+
+### Network section pages are case-sensitive
+
+LuCI dispatch matches section names exactly: `/admin/network/network/wan`
+(lowercase) 302-redirects to the network index and the SPA fallback serves a
+vite page, so `fetchNetworkWanConfig` silently reads nothing. The real page is
+`/admin/network/network/Wan` (capital W). `networkLan` stays lowercase
+because that section really is named `lan`.
+
+### UPnP active mappings
+
+`fetchUpnpMappings` reads `/admin/services/upnp/status`, the JSON endpoint the
+LuCI upnp page fills its "active redirects" table from (array of
+`{proto, extport, intaddr, descr}` leases). Non-array bodies (404, login page,
+JS builds) read as 未安装. The network page's UPnP card shows TCP/UDP counts
+from it.
 
 ## Proxy
 
