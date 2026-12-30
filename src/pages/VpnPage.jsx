@@ -6,6 +6,7 @@ import {
   setRouterAddress
 } from '../api/router'
 import { Skeleton, SkeletonTextBlock } from '../components/Skeleton'
+import { formatUptime } from '../utils/format'
 
 const CHART_SERIES_LENGTH = 240
 
@@ -101,32 +102,6 @@ function getPointByClientX(event, series, width, points = series.length) {
     index,
     x
   }
-}
-
-function formatUptime(seconds) {
-  const total = Math.max(0, Number(seconds) || 0)
-  if (!total) {
-    return '-'
-  }
-
-  const days = Math.floor(total / 86400)
-  const hours = Math.floor((total % 86400) / 3600)
-  const minutes = Math.floor((total % 3600) / 60)
-  const secs = Math.floor(total % 60)
-
-  if (days > 0) {
-    return `${days}天 ${hours}小时 ${minutes}分`
-  }
-
-  if (hours > 0) {
-    return `${hours}小时 ${minutes}分 ${secs}秒`
-  }
-
-  if (minutes > 0) {
-    return `${minutes}分 ${secs}秒`
-  }
-
-  return `${secs}秒`
 }
 function VpnTrafficCard({ iface, downSeries, upSeries }) {
   const width = 480
