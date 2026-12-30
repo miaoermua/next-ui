@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
+  CheckCircle2,
   Gauge,
   HardDrive,
   Cpu,
@@ -7,7 +8,9 @@ import {
   MemoryStick,
   ArrowUp,
   ArrowDown,
-  Network
+  Network,
+  Server,
+  XCircle
 } from 'lucide-react'
 import {
   fetchIfaceTrafficRates,
@@ -207,8 +210,12 @@ function UsageCard({ icon: Icon, title, value, percent, description }) {
         </span>
       </div>
 
-      <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{value}</p>
-      <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{description}</p>
+      <p className="truncate text-lg font-semibold text-zinc-900 dark:text-zinc-100" title={value}>
+        {value}
+      </p>
+      <p className="mt-1 truncate text-xs text-zinc-500 dark:text-zinc-400" title={description}>
+        {description}
+      </p>
 
       <div className="mt-4 h-2 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
         <div
@@ -231,7 +238,10 @@ function StorageCard({ title, freePercent, freeText }) {
         <span className="text-sm">{title}</span>
       </div>
 
-      <p className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+      <p
+        className="truncate text-lg font-semibold text-zinc-900 dark:text-zinc-100"
+        title={`空闲 ${safePercent}% (${freeText || '-'})`}
+      >
         空闲 {safePercent}% ({freeText || '-'})
       </p>
 
@@ -798,10 +808,37 @@ export function DashboardPage({ authState, credentials }) {
       ) : (
         <>
       <section className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-900">
-        <p className="text-xs text-zinc-500 dark:text-zinc-400">
-          {authState.authenticated ? 'UBUS 已认证' : 'UBUS 未认证'} ·
-          {authState.luciAuthenticated ? ' LuCI 已认证' : ' LuCI 未认证'} · 目标 {authState.address || credentials.address}
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+              authState.authenticated
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400'
+            }`}
+            title={`UBUS ${authState.authenticated ? '已认证' : '未认证'}`}
+          >
+            {authState.authenticated ? <CheckCircle2 size={12} className="shrink-0" /> : <XCircle size={12} className="shrink-0" />}
+            UBUS
+          </span>
+          <span
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+              authState.luciAuthenticated
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+                : 'border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400'
+            }`}
+            title={`LuCI ${authState.luciAuthenticated ? '已认证' : '未认证'}`}
+          >
+            {authState.luciAuthenticated ? <CheckCircle2 size={12} className="shrink-0" /> : <XCircle size={12} className="shrink-0" />}
+            LuCI
+          </span>
+          <span
+            className="inline-flex min-w-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+            title={authState.address || credentials.address || ''}
+          >
+            <Server size={12} className="shrink-0" />
+            <span className="max-w-[14rem] truncate">{authState.address || credentials.address || '—'}</span>
+          </span>
+        </div>
       </section>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

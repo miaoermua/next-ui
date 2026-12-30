@@ -1,16 +1,29 @@
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
+  Activity,
+  CheckCircle2,
+  XCircle,
   Gauge,
-  Wrench,
+  KeyRound,
+  LogIn,
+  LogOut,
+  Monitor,
+  Moon,
   Puzzle,
+  RefreshCw,
+  Server,
   Shield,
   HardDrive,
   Network,
+  Sun,
   Terminal,
   Menu,
   Info,
   Settings,
-  X
+  Wrench,
+  X,
+  Zap,
+  ZapOff
 } from 'lucide-react'
 import {
   getRouterDefaults,
@@ -92,25 +105,58 @@ function LoginDiagnosticsCard({ diagnostics, loading, onRun, targetAddress }) {
           </div>
 
           <div className="space-y-2">
-            {diagnostics.checks.map((item) => (
-              <div
-                key={item.name}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
-                  item.ok
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                    : 'border-rose-200 bg-rose-50 text-rose-700'
-                }`}
-              >
-                <span className="font-medium">{item.name}</span>
-                <span>{item.message}</span>
-              </div>
-            ))}
+            {diagnostics.checks.map((item) => {
+              const ItemIcon = item.ok ? CheckCircle2 : XCircle
+              return (
+                <div
+                  key={item.name}
+                  className={`flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-xs ${
+                    item.ok
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-rose-200 bg-rose-50 text-rose-700'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 font-medium">
+                    <ItemIcon size={13} className="shrink-0" />
+                    <span className="truncate">{item.name}</span>
+                  </span>
+                  <span className="max-w-[55%] shrink-0 truncate text-right" title={item.message}>
+                    {item.message}
+                  </span>
+                </div>
+              )
+            })}
           </div>
         </>
       ) : (
         <p className="text-xs text-zinc-500 dark:text-zinc-400">点击“运行诊断”查看每一步是否可达。</p>
       )}
     </section>
+  )
+}
+
+const THEME_OPTIONS = [
+  { value: 'system', label: '系统', icon: Monitor },
+  { value: 'light', label: '亮色', icon: Sun },
+  { value: 'dark', label: '暗色', icon: Moon }
+]
+
+// Compact authentication status pill — the check/cross icon carries the state,
+// the label stays short so the row never overflows.
+function StatusChip({ ok, label }) {
+  const Icon = ok ? CheckCircle2 : XCircle
+  return (
+    <span
+      className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+        ok
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300'
+          : 'border-zinc-200 bg-zinc-50 text-zinc-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400'
+      }`}
+      title={`${label} ${ok ? '已认证' : '未认证'}`}
+    >
+      <Icon size={12} className="shrink-0" />
+      {label}
+    </span>
   )
 }
 
@@ -121,6 +167,7 @@ function SettingsModal({
   onThemeChange,
   onToggleTheme,
   authState,
+  autoLoginEnabled,
   credentials,
   authLoading,
   authMessage,
@@ -129,7 +176,8 @@ function SettingsModal({
   onCredentialChange,
   onLogin,
   onLogout,
-  onRunDiagnostics
+  onRunDiagnostics,
+  onToggleAutoLogin
 }) {
   const shouldRender = useAnimatedVisibility(open)
 
@@ -171,98 +219,172 @@ function SettingsModal({
         </div>
 
         <div className="space-y-4">
+          {/* 路由器连接 */}
           <section className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-800">
-            <div className="flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">主题</p>
-                <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
-                  当前：{theme === 'system' ? '跟随系统' : theme === 'dark' ? '暗色' : '亮色'}
-                </p>
+            <div className="mb-3 flex items-center gap-2">
+              <Server size={15} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
+              <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">路由器连接</h4>
+            </div>
+
+            <form className="space-y-3" onSubmit={onLogin}>
+              <div className="relative">
+                <Server
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
+                <input
+                  className="w-full rounded-lg border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 outline-none transition focus:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500"
+                  onChange={onCredentialChange('address')}
+                  placeholder="路由器地址（如 http://192.168.1.1）"
+                  type="text"
+                  value={credentials.address}
+                />
               </div>
 
-              <div className="flex items-center gap-2">
-                <select
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 outline-none transition focus:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500"
-                  onChange={onThemeChange}
-                  value={theme}
-                >
-                  <option value="system">跟随系统</option>
-                  <option value="light">亮色</option>
-                  <option value="dark">暗色</option>
-                </select>
+              <div className="relative">
+                <KeyRound
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 dark:text-zinc-500"
+                />
+                <input
+                  autoComplete="current-password"
+                  className="w-full rounded-lg border border-zinc-200 bg-white py-2 pl-9 pr-3 text-sm text-zinc-900 outline-none transition focus:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500"
+                  onChange={onCredentialChange('password')}
+                  placeholder="路由器密码"
+                  type="password"
+                  value={credentials.password}
+                />
+              </div>
+
+              {/* 自动登录开关 */}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900/40">
+                <div className="flex min-w-0 items-center gap-2">
+                  {autoLoginEnabled ? (
+                    <Zap size={14} className="shrink-0 text-amber-500" />
+                  ) : (
+                    <ZapOff size={14} className="shrink-0 text-zinc-400 dark:text-zinc-500" />
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100">自动登录</p>
+                    <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                      启动时用本地环境变量自动连接，手动切换后自动失效
+                    </p>
+                  </div>
+                </div>
                 <button
-                  className="rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
-                  onClick={onToggleTheme}
+                  aria-checked={autoLoginEnabled}
+                  aria-label="切换自动登录"
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                    autoLoginEnabled ? 'bg-zinc-900 dark:bg-zinc-100' : 'bg-zinc-300 dark:bg-zinc-600'
+                  }`}
+                  onClick={onToggleAutoLogin}
+                  role="switch"
                   type="button"
                 >
-                  快速切换
+                  <span
+                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform dark:bg-zinc-900 ${
+                      autoLoginEnabled ? 'translate-x-[18px]' : 'translate-x-0.5'
+                    }`}
+                  />
                 </button>
               </div>
-            </div>
+
+              {/* 操作按钮 */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-700 disabled:opacity-60 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
+                  disabled={authLoading}
+                  type="submit"
+                >
+                  <LogIn size={14} />
+                  {authLoading ? '连接中…' : '连接'}
+                </button>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
+                  onClick={onLogout}
+                  type="button"
+                >
+                  <LogOut size={14} />
+                  断开
+                </button>
+                <button
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
+                  disabled={diagnosticsLoading}
+                  onClick={onRunDiagnostics}
+                  type="button"
+                >
+                  <Activity size={14} />
+                  {diagnosticsLoading ? '诊断中…' : '运行诊断'}
+                </button>
+              </div>
+
+              {/* 状态徽章：图标承载状态，地址超长截断 */}
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusChip ok={authState.authenticated} label="UBUS" />
+                <StatusChip ok={authState.luciAuthenticated} label="LuCI" />
+                <span
+                  className="inline-flex min-w-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
+                  title={authState.address || ''}
+                >
+                  <Server size={12} className="shrink-0" />
+                  <span className="max-w-[12rem] truncate">{authState.address || '—'}</span>
+                </span>
+              </div>
+
+              {authMessage ? (
+                <p className="truncate text-xs text-zinc-500 dark:text-zinc-400" title={authMessage}>
+                  {authMessage}
+                </p>
+              ) : null}
+
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">
+                本网站仅用于开发体验，请勿使用不认识的开发者搭建的页面，很有可能会盗用你的路由器信息注入恶意程序！
+              </div>
+            </form>
           </section>
 
-          <form
-            className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-800"
-            onSubmit={onLogin}
-          >
-            <div className="grid grid-cols-1 gap-3">
-              <input
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500"
-                onChange={onCredentialChange('address')}
-                placeholder="路由器地址（如 http://192.168.1.1）"
-                type="text"
-                value={credentials.address}
-              />
+          {/* 外观 */}
+          <section className="rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-700 dark:bg-zinc-800">
+            <div className="mb-3 flex items-center gap-2">
+              <Sun size={15} className="shrink-0 text-zinc-500 dark:text-zinc-400" />
+              <h4 className="text-sm font-medium text-zinc-900 dark:text-zinc-100">外观</h4>
             </div>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <input
-                autoComplete="current-password"
-                className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-none transition focus:border-zinc-400 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-100 dark:focus:border-zinc-500"
-                onChange={onCredentialChange('password')}
-                placeholder="路由器密码"
-                type="password"
-                value={credentials.password}
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                className="rounded-lg bg-zinc-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
-                disabled={authLoading}
-                type="submit"
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                className="inline-flex rounded-lg border border-zinc-200 p-0.5 dark:border-zinc-700 dark:bg-zinc-900/40"
+                role="group"
               >
-                {authLoading ? '登录中...' : '连接路由器'}
-              </button>
-
+                {THEME_OPTIONS.map((opt) => {
+                  const Icon = opt.icon
+                  const active = theme === opt.value
+                  return (
+                    <button
+                      aria-pressed={active}
+                      className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs transition ${
+                        active
+                          ? 'bg-zinc-900 font-medium text-white dark:bg-zinc-100 dark:text-zinc-900'
+                          : 'text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-700'
+                      }`}
+                      key={opt.value}
+                      onClick={() => onThemeChange(opt.value)}
+                      type="button"
+                    >
+                      <Icon size={14} />
+                      {opt.label}
+                    </button>
+                  )
+                })}
+              </div>
               <button
-                className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
-                onClick={onLogout}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
+                onClick={onToggleTheme}
                 type="button"
               >
-                断开
-              </button>
-
-              <button
-                className="rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
-                disabled={diagnosticsLoading}
-                onClick={onRunDiagnostics}
-                type="button"
-              >
-                {diagnosticsLoading ? '诊断中...' : '测试调用'}
+                <RefreshCw size={13} />
+                快速切换
               </button>
             </div>
-
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
-              {authState.authenticated ? 'UBUS 已认证' : 'UBUS 未认证'} ·
-              {authState.luciAuthenticated ? ' LuCI 已认证' : ' LuCI 未认证'} · 目标 {authState.address} ·
-              {authMessage}
-            </p>
-
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs leading-5 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300">
-              本网站仅用于开发体验，请勿使用不认识的开发者搭建的页面，很有可能会盗用你的路由器信息注入恶意程序！
-            </div>
-          </form>
+          </section>
 
           <LoginDiagnosticsCard
             diagnostics={diagnostics}
@@ -378,6 +500,8 @@ function App() {
     diagnostics,
     diagnosticsLoading,
     autoLoginTried,
+    autoLoginEnabled,
+    toggleAutoLogin,
     handleAuthInput,
     handleLogin,
     handleLogout,
@@ -431,10 +555,9 @@ function App() {
     }
   }, [authState.authenticated, authState.luciAuthenticated, hasPromptedLogin, autoLoginTried])
 
-  const handleThemeChange = (event) => {
-    const next = event.target.value
-    if (next === 'system' || next === 'light' || next === 'dark') {
-      setTheme(next)
+  const handleThemeChange = (value) => {
+    if (value === 'system' || value === 'light' || value === 'dark') {
+      setTheme(value)
     }
   }
 
@@ -503,6 +626,7 @@ function App() {
         authLoading={authLoading}
         authMessage={authMessage}
         authState={authState}
+        autoLoginEnabled={autoLoginEnabled}
         credentials={credentials}
         diagnostics={diagnostics}
         diagnosticsLoading={diagnosticsLoading}
@@ -513,6 +637,7 @@ function App() {
         onLogout={handleLogout}
         onRunDiagnostics={runDiagnostics}
         onThemeChange={handleThemeChange}
+        onToggleAutoLogin={toggleAutoLogin}
         onToggleTheme={toggleTheme}
         open={settingsOpen}
       />

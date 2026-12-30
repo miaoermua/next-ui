@@ -25,6 +25,28 @@ export function useRouterAuth(routerDefaults) {
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false)
   const [autoLoginTried, setAutoLoginTried] = useState(!shouldAutoLogin)
 
+  // User-controllable auto-login switch. Defaults to the env setting, but a
+  // stored preference wins; toggling it persists so the choice survives reloads.
+  const [autoLoginEnabled, setAutoLoginEnabled] = useState(() => {
+    const stored = window.localStorage?.getItem('router.autoLogin')
+    if (stored !== null) {
+      return stored === 'true'
+    }
+    return Boolean(routerDefaults?.autoLogin)
+  })
+
+  // Once the user connects manually, environment auto-login must not fight the
+  // manual choice (e.g. reverting the runtime address back to the env router).
+  const [autoLoginSuppressed, setAutoLoginSuppressed] = useState(false)
+
+  const toggleAutoLogin = () => {
+    setAutoLoginEnabled((previous) => {
+      const next = !previous
+      window.localStorage?.setItem('router.autoLogin', String(next))
+      return next
+    })
+  }
+
   useEffect(() => {
     if (!successToast) {
       return undefined
@@ -40,7 +62,7 @@ export function useRouterAuth(routerDefaults) {
   }, [successToast])
 
   useEffect(() => {
-    if (autoLoginTried) {
+    if (autoLoginTried || !autoLoginEnabled || autoLoginSuppressed) {
       return undefined
     }
 
@@ -85,7 +107,7 @@ export function useRouterAuth(routerDefaults) {
     return () => {
       cancelled = true
     }
-  }, [autoLoginTried, credentials.address, credentials.password])
+  }, [autoLoginTried, autoLoginEnabled, autoLoginSuppressed, credentials.address, credentials.password])
 
   const handleAuthInput = (field) => (event) => {
     const value = event?.target?.value ?? ''
@@ -100,6 +122,8 @@ export function useRouterAuth(routerDefaults) {
       event.preventDefault()
     }
 
+    // Manual connection wins: stop env auto-login from reverting this choice.
+    setAutoLoginSuppressed(true)
     setAuthLoading(true)
     setAuthMessage('正在登录路由器...')
 
@@ -166,6 +190,8 @@ export function useRouterAuth(routerDefaults) {
     diagnostics,
     diagnosticsLoading,
     autoLoginTried,
+    autoLoginEnabled,
+    toggleAutoLogin,
     setCredentials,
     setAuthMessage,
     handleAuthInput,
