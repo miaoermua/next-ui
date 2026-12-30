@@ -53,7 +53,7 @@ export function getLuciStok() {
   return luciStok
 }
 
-export function resetLuciSession() {
+export function resetLuaLuciSession() {
   luciStok = ''
   overviewMetaCache = null
   previousIfaceTrafficSample = null

@@ -4,18 +4,18 @@ The API layer talks to two different LuCI implementations behind one interface:
 
 | Adapter | Firmware | How it works |
 |---------|----------|--------------|
-| `lua`   | Lean / LEDE (Lua LuCI) | cookie session (`sysauth_http`) from `POST /cgi-bin/luci`, data from `/cgi-bin/luci/admin/...` JSON endpoints and scraped CBI HTML pages |
-| `luci2` | ImmortalWrt / OpenWrt (JS LuCI2) | ubus JSON-RPC at `/ubus` (`session.login`, `system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`, `file.read`, `rpc-sys.packagelist`, `rc.list`) |
+| `lua-luci` | Lean / LEDE (Lua LuCI) | cookie session (`sysauth_http`) from `POST /cgi-bin/luci`, data from `/cgi-bin/luci/admin/...` JSON endpoints and scraped CBI HTML pages |
+| `js-luci2` | ImmortalWrt / OpenWrt (JS LuCI2) | ubus JSON-RPC at `/ubus` (`session.login`, `system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`, `file.read`, `rpc-sys.packagelist`, `rc.list`) |
 
-The adapter is picked automatically after login — pages never care which one is active.
+The adapter (`lua-luci` or `js-luci2`) is picked automatically after login — pages never care which one is active.
 
 ## Files
 
 ```
 src/api/router.js            public entry (re-exports ./router/index.js)
 src/api/router/index.js      public API, login + adapter detection, dispatch, diagnostics
-src/api/router/lua.js        Lean Lua LuCI adapter
-src/api/router/luci2.js      ImmortalWrt JS LuCI2 adapter (ubus)
+src/api/router/lua-luci.js   Lean Lua LuCI adapter
+src/api/router/js-luci2.js   ImmortalWrt JS LuCI2 adapter (ubus)
 src/api/router/ubus.js       ubus JSON-RPC client (session login, call, file read)
 src/api/router/state.js      router address/scheme state, normalizeRouterAddress, getRouterDefaults
 src/api/router/transport.js  /router-api proxy transport (headers, performRequest, fetchMaybeJson)
@@ -32,8 +32,8 @@ src/api/router/util.js       shared helpers (bytes, cpu, ip, leases, processes�
    HTTP 403 → wrong credentials.
 3. **Adapter detection** —
    `GET /cgi-bin/luci` + `/admin/status/overview?status=1`:
-   - JSON object → `lua`
-   - HTML (the LuCI app shell) → `luci2`
+   - JSON object → `lua-luci`
+   - HTML (the LuCI app shell) → `js-luci2`
 
 Returns `{ authenticated, luciAuthenticated, adapter, token, address, warning }`.
 `warning` is set when one of the two logins failed but the other succeeded.
@@ -73,7 +73,7 @@ All functions are exported from `src/api/router.js`:
 
 ### Adapter-specific notes
 
-**`lua` (Lean Lua LuCI)**
+**`lua-luci` (Lean Lua LuCI)**
 
 - JSON endpoints (all with `X-Requested-With: XMLHttpRequest`):
   `/admin/status/overview?status=1`, `/admin/network/iface_status/<iface,...>`,
@@ -94,7 +94,7 @@ All functions are exported from `src/api/router.js`:
 - `connections_status` is a JS object literal (not strict JSON) — read as text
   and count `"layer3":` entries.
 
-**`luci2` (ImmortalWrt JS LuCI2, ubus)**
+**`js-luci2` (ImmortalWrt JS LuCI2, ubus)**
 
 - `system.board`, `system.info`, `luci.getCPUUsage`, `luci.getCPUInfo`,
   `luci.getConntrackList`, `luci.getProcessList`, `luci.getRealtimeStats`,

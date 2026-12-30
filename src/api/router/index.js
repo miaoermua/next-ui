@@ -1,8 +1,8 @@
 /* Public router API layer.
  *
  * Two adapters are supported and selected automatically after login:
- *   - `lua`   Lean / LEDE Lua LuCI  (cookie session + /cgi-bin/luci/admin/... endpoints)
- *   - `luci2` ImmortalWrt JS LuCI2  (ubus JSON-RPC at /ubus)
+ *   - `lua-luci`  Lean / LEDE Lua LuCI  (cookie session + /cgi-bin/luci/admin/... endpoints)
+ *   - `js-luci2`  ImmortalWrt JS LuCI2  (ubus JSON-RPC at /ubus)
  *
  * Pages import the fetch / login helpers from `../api/router` and never care
  * which adapter is active. */
@@ -19,18 +19,18 @@ import {
 } from './state'
 import { performRequest } from './transport'
 import { getUbusSessionToken, resetUbusSession, ubusLogin } from './ubus'
-import * as lua from './lua'
-import * as luci2 from './luci2'
+import * as luaLuci from './lua-luci'
+import * as jsLuci2 from './js-luci2'
 
 export { getRouterDefaults }
 
-let adapterMode = null // 'lua' | 'luci2' | null
+let adapterMode = null // 'lua-luci' | 'js-luci2' | null
 let luciSessionActive = false
 
 function resetSessions() {
   resetUbusSession()
-  lua.resetLuciSession()
-  luci2.resetLuci2Session()
+  luaLuci.resetLuaLuciSession()
+  jsLuci2.resetJsLuci2Session()
   adapterMode = null
   luciSessionActive = false
 }
@@ -47,28 +47,28 @@ export function getAdapterMode() {
  */
 async function detectAdapter() {
   try {
-    const probe = await performRequest(lua.resolveLuciPath('/admin/status/overview?status=1'))
+    const probe = await performRequest(luaLuci.resolveLuciPath('/admin/status/overview?status=1'))
     const body = probe.body
     if (probe.response.ok && body && typeof body === 'object' && !Array.isArray(body)) {
-      adapterMode = 'lua'
+      adapterMode = 'lua-luci'
       return adapterMode
     }
   } catch {
-    /* ignore, assume luci2 */
+    /* ignore, assume js-luci2 */
   }
 
-  adapterMode = 'luci2'
+  adapterMode = 'js-luci2'
   return adapterMode
 }
 
 function activeAdapter() {
-  return adapterMode === 'lua' ? lua : luci2
+  return adapterMode === 'lua-luci' ? luaLuci : jsLuci2
 }
 
 export function getRouterAuthState() {
   const ubusReady = getUbusSessionToken() !== UBUS_SESSION
   return {
-    authenticated: ubusReady || (adapterMode === 'lua' && luciSessionActive),
+    authenticated: ubusReady || (adapterMode === 'lua-luci' && luciSessionActive),
     luciAuthenticated: luciSessionActive,
     adapter: adapterMode,
     token: getUbusSessionToken(),
@@ -122,7 +122,7 @@ export async function loginRouter(username, password) {
   }
 
   try {
-    await lua.luciLogin(username, password)
+    await luaLuci.luciLogin(username, password)
     luciSessionActive = true
   } catch (error) {
     luciError = error
@@ -145,7 +145,7 @@ export async function loginRouter(username, password) {
 }
 
 export function resolveLuciPath(path) {
-  return lua.resolveLuciPath(path)
+  return luaLuci.resolveLuciPath(path)
 }
 
 /* ── data fetchers (dispatched to the active adapter) ────────────────── */

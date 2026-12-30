@@ -203,7 +203,7 @@ export async function fetchOverviewStatus() {
 
 let previousIfaceTrafficSample = null
 
-export function resetLuci2Session() {
+export function resetJsLuci2Session() {
   previousIfaceTrafficSample = null
 }
 

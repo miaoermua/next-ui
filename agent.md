@@ -12,8 +12,8 @@ matching documentation.
 |------|------|
 | `src/api/router.js` | public entry — `export * from './router/index.js'` |
 | `src/api/router/index.js` | public API, `loginRouter`, adapter detection, dispatch, diagnostics |
-| `src/api/router/lua.js` | Lean / LEDE Lua LuCI adapter |
-| `src/api/router/luci2.js` | ImmortalWrt / OpenWrt JS LuCI2 adapter (ubus) |
+| `src/api/router/lua-luci.js` | Lean / LEDE Lua LuCI adapter |
+| `src/api/router/js-luci2.js` | ImmortalWrt / OpenWrt JS LuCI2 adapter (ubus) |
 | `src/api/router/ubus.js` | ubus JSON-RPC client |
 | `src/api/router/state.js` | address/scheme state, `normalizeRouterAddress`, `getRouterDefaults` |
 | `src/api/router/transport.js` | `/router-api` transport |
@@ -24,28 +24,28 @@ Pages import from `../api/router` only — never from the adapter files.
 
 ## Rules
 
-- **Two adapters, one interface.** Every `fetchX` exists in both `lua.js` and
-  `luci2.js` with the same return shape. `index.js` dispatches via
+- **Two adapters, one interface.** Every `fetchX` exists in both `lua-luci.js` and
+  `js-luci2.js` with the same return shape. `index.js` dispatches via
   `activeAdapter()`.
 - **Never hard-code one firmware's endpoint in `index.js`.** Detection lives in
   `detectAdapter()` (JSON vs HTML on `/admin/status/overview?status=1`).
 - **Return shapes are the page contract.** Changing a field name requires
   updating the pages too (grep the field in `src/pages/`).
-- `lua.js` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
+- `lua-luci.js` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
   interface (`cbid.network.Wan.*`, `iface_status/Wan`) — try both.
-- `luci2.js` only uses ubus methods present in the default ACL
+- `js-luci2.js` only uses ubus methods present in the default ACL
   (`system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`,
   `file.read`, `rc.list`, `rpc-sys.packagelist`, `service.list`).
   `network.interface.<x> status` is usually **denied** — use `dump`.
 - ubus errors: `-32002` / code 6 = access denied; `-32000` = object not found;
   `result[0] !== 0` = failure. `UbusError.code` carries the code.
-- Missing plugins in `luci2.js` return empty defaults (never throw).
+- Missing plugins in `js-luci2.js` return empty defaults (never throw).
 
 ## Adding a new fetch
 
-1. Add the function to `lua.js` (endpoint: JSON via
+1. Add the function to `lua-luci.js` (endpoint: JSON via
    `/cgi-bin/luci/admin/...`, or HTML scrape).
-2. Add the same function to `luci2.js` (ubus call).
+2. Add the same function to `js-luci2.js` (ubus call).
 3. Export a dispatcher in `index.js`:
    ```js
    export function fetchMyThing() { return activeAdapter().fetchMyThing() }
@@ -68,7 +68,7 @@ Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
 |---------|-------|-----|
 | `登录失败：用户名或密码错误（ubus code 6）` | wrong password | check credentials |
 | `LuCI 登录请求失败（HTTP 403）` | form login rejected | wrong creds / locked out |
-| adapter detected as `luci2` on a Lean box | overview probe returned HTML | check `/cgi-bin/luci/admin/status/overview?status=1` returns JSON |
+| adapter detected as `js-luci2` on a Lean box | overview probe returned HTML | check `/cgi-bin/luci/admin/status/overview?status=1` returns JSON |
 | Lean WAN card all `-` | interface named `Wan` not `wan` | handled: fallback page `/admin/network/network/Wan` |
 | ImmortalWrt WAN card empty | VM has no `wan` iface | default-route interface used as uplink |
 | `iface_status` gives stub `{id,name}` | iface exists in uci but is down | `findInterfaceById` prefers entries with `rx_bytes` |
@@ -78,4 +78,4 @@ Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
 
 | Date | Change |
 |------|--------|
-| 2026-12-30 | Rewrite: split into `lua` (Lean Lua LuCI) + `luci2` (ImmortalWrt ubus) adapters, adapter auto-detection, shared transport/util/state modules. |
+| 2026-12-30 | Rewrite: split into `lua-luci` (Lean Lua LuCI) + `js-luci2` (ImmortalWrt ubus) adapters, adapter auto-detection, shared transport/util/state modules. |
