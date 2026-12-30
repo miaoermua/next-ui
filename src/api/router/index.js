@@ -281,10 +281,12 @@ export async function diagnoseRouterConnection(options = {}) {
     pushCheck('LuCI 页面可达性', false, error?.message || '请求失败')
   }
 
+  let loginOk = false
   if (username && password) {
     try {
       const state = await loginRouter(username, password)
-      const ok = Boolean(state.luciAuthenticated)
+      const ok = Boolean(state.luciAuthenticated || state.authenticated)
+      loginOk = ok
       pushCheck(
         'LuCI 登录状态',
         ok,
@@ -297,6 +299,22 @@ export async function diagnoseRouterConnection(options = {}) {
     }
   } else {
     pushCheck('LuCI 登录状态', false, '未提供用户名/密码，未执行登录测试')
+  }
+
+  if (!loginOk) {
+    // Without a session every data endpoint would fail with misleading
+    // adapter errors (e.g. ubus Access denied on a Lua box) — skip them.
+    pushCheck('概览数据', false, '未登录，跳过')
+    pushCheck('Realtime 连接数', false, '未登录，跳过')
+    pushCheck('Realtime 流量', false, '未登录，跳过')
+    pushCheck('Processes 页面', false, '未登录，跳过')
+
+    return {
+      checks,
+      passed: checks.filter((item) => item.ok).length,
+      total: checks.length,
+      sampledAt: Date.now()
+    }
   }
 
   try {
