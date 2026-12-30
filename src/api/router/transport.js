@@ -1,68 +1,8 @@
-const UBUS_SESSION = '00000000000000000000000000000000'
-const DEFAULT_ROUTER_ADDRESS = '192.168.1.1'
-const DEFAULT_ROUTER_SCHEME = 'http'
+/* Low level HTTP transport. All requests go through the Vite dev proxy
+ * prefix `/router-api`, which forwards them to the router currently selected
+ * by the `x-router-host` / `x-router-scheme` headers. */
 
-let runtimeRouterAddress = DEFAULT_ROUTER_ADDRESS
-let runtimeRouterScheme = DEFAULT_ROUTER_SCHEME
-
-export function getRuntimeRouterAddress() {
-  return runtimeRouterAddress
-}
-
-export function getRuntimeRouterScheme() {
-  return runtimeRouterScheme
-}
-
-export function setRuntimeRouterAddressState(address, scheme) {
-  runtimeRouterAddress = address
-  runtimeRouterScheme = scheme
-}
-
-export function getDefaultRouterAddress() {
-  return DEFAULT_ROUTER_ADDRESS
-}
-
-export function getDefaultRouterScheme() {
-  return DEFAULT_ROUTER_SCHEME
-}
-
-export function normalizeRouterAddress(address) {
-  const text = String(address || '').trim().replace(/\/$/, '')
-
-  if (!text) {
-    return {
-      valid: false,
-      address: DEFAULT_ROUTER_ADDRESS,
-      scheme: DEFAULT_ROUTER_SCHEME
-    }
-  }
-
-  const withScheme = /^https?:\/\//i.test(text) ? text : `${DEFAULT_ROUTER_SCHEME}://${text}`
-
-  try {
-    const parsed = new URL(withScheme)
-
-    if (!parsed.host) {
-      return {
-        valid: false,
-        address: DEFAULT_ROUTER_ADDRESS,
-        scheme: DEFAULT_ROUTER_SCHEME
-      }
-    }
-
-    return {
-      valid: true,
-      address: parsed.host || DEFAULT_ROUTER_ADDRESS,
-      scheme: parsed.protocol.replace(':', '') || DEFAULT_ROUTER_SCHEME
-    }
-  } catch {
-    return {
-      valid: false,
-      address: DEFAULT_ROUTER_ADDRESS,
-      scheme: DEFAULT_ROUTER_SCHEME
-    }
-  }
-}
+import { getRuntimeRouterAddress, getRuntimeRouterScheme } from './state'
 
 export function resolveApiUrl(url) {
   const normalizedPath = url.startsWith('/') ? url : `/${url}`
@@ -71,8 +11,8 @@ export function resolveApiUrl(url) {
 
 export function buildRouterHeaders(extraHeaders = {}) {
   return {
-    'x-router-host': runtimeRouterAddress,
-    'x-router-scheme': runtimeRouterScheme,
+    'x-router-host': getRuntimeRouterAddress(),
+    'x-router-scheme': getRuntimeRouterScheme(),
     ...extraHeaders
   }
 }
@@ -97,7 +37,6 @@ export async function performRequest(url, init = {}) {
     }
   } else {
     const text = await response.text()
-
     try {
       body = JSON.parse(text)
     } catch {
@@ -105,11 +44,7 @@ export async function performRequest(url, init = {}) {
     }
   }
 
-  return {
-    response,
-    body,
-    targetUrl
-  }
+  return { response, body, targetUrl }
 }
 
 export async function fetchMaybeJson(url, init) {
@@ -121,8 +56,3 @@ export async function fetchMaybeJson(url, init) {
 
   return request.body
 }
-
-export function getUbusSessionToken() {
-  return UBUS_SESSION
-}
-

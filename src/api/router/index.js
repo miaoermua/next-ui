@@ -1,0 +1,336 @@
+/* Public router API layer.
+ *
+ * Two adapters are supported and selected automatically after login:
+ *   - `lua`   Lean / LEDE Lua LuCI  (cookie session + /cgi-bin/luci/admin/... endpoints)
+ *   - `luci2` ImmortalWrt JS LuCI2  (ubus JSON-RPC at /ubus)
+ *
+ * Pages import the fetch / login helpers from `../api/router` and never care
+ * which adapter is active. */
+
+import {
+  UBUS_SESSION,
+  getDefaultRouterAddress,
+  getDefaultRouterScheme,
+  getRouterDefaults,
+  getRuntimeRouterAddress,
+  getRuntimeRouterScheme,
+  normalizeRouterAddress,
+  setRuntimeRouterAddressState
+} from './state'
+import { performRequest } from './transport'
+import { getUbusSessionToken, resetUbusSession, ubusLogin } from './ubus'
+import * as lua from './lua'
+import * as luci2 from './luci2'
+
+export { getRouterDefaults }
+
+let adapterMode = null // 'lua' | 'luci2' | null
+let luciSessionActive = false
+
+function resetSessions() {
+  resetUbusSession()
+  lua.resetLuciSession()
+  luci2.resetLuci2Session()
+  adapterMode = null
+  luciSessionActive = false
+}
+
+export function getAdapterMode() {
+  return adapterMode
+}
+
+/**
+ * Probe which LuCI implementation is answering.
+ *
+ * Lean's Lua LuCI answers JSON on `/admin/status/overview?status=1`; the JS
+ * LuCI2 (ImmortalWrt / OpenWrt) returns the HTML app shell there.
+ */
+async function detectAdapter() {
+  try {
+    const probe = await performRequest(lua.resolveLuciPath('/admin/status/overview?status=1'))
+    const body = probe.body
+    if (probe.response.ok && body && typeof body === 'object' && !Array.isArray(body)) {
+      adapterMode = 'lua'
+      return adapterMode
+    }
+  } catch {
+    /* ignore, assume luci2 */
+  }
+
+  adapterMode = 'luci2'
+  return adapterMode
+}
+
+function activeAdapter() {
+  return adapterMode === 'lua' ? lua : luci2
+}
+
+export function getRouterAuthState() {
+  const ubusReady = getUbusSessionToken() !== UBUS_SESSION
+  return {
+    authenticated: ubusReady || (adapterMode === 'lua' && luciSessionActive),
+    luciAuthenticated: luciSessionActive,
+    adapter: adapterMode,
+    token: getUbusSessionToken(),
+    address: `${getRuntimeRouterScheme()}://${getRuntimeRouterAddress()}`
+  }
+}
+
+export function resetRouterAuth() {
+  resetSessions()
+  return getRouterAuthState()
+}
+
+export function setRouterAddress(address) {
+  const normalized = normalizeRouterAddress(address)
+
+  if (!normalized.valid) {
+    throw new Error('路由器地址格式无效，请输入 10.0.0.199 或 http://10.0.0.199')
+  }
+
+  const changed =
+    normalized.address !== getRuntimeRouterAddress() || normalized.scheme !== getRuntimeRouterScheme()
+
+  setRuntimeRouterAddressState(normalized.address, normalized.scheme)
+
+  if (changed) resetSessions()
+
+  return getRouterAuthState()
+}
+
+/**
+ * Log in to the router:
+ *   1. ubus session (needed by the LuCI2 adapter, also used on Lean)
+ *   2. LuCI form login (sets the sysauth_http cookie used by Lua LuCI and by
+ *      the OpenClash compat endpoints)
+ *   3. detect which adapter to talk to
+ */
+export async function loginRouter(username, password) {
+  if (!username || !password) {
+    throw new Error('用户名和密码不能为空')
+  }
+
+  resetSessions()
+
+  let ubusError = null
+  let luciError = null
+
+  try {
+    await ubusLogin(username, password)
+  } catch (error) {
+    ubusError = error
+  }
+
+  try {
+    await lua.luciLogin(username, password)
+    luciSessionActive = true
+  } catch (error) {
+    luciError = error
+  }
+
+  if (ubusError && luciError) {
+    throw ubusError instanceof Error ? ubusError : new Error(luciError.message || '登录失败')
+  }
+
+  if (!ubusError || luciError) {
+    await detectAdapter()
+  }
+
+  const warning = luciError?.message || ubusError?.message || ''
+
+  return {
+    ...getRouterAuthState(),
+    warning
+  }
+}
+
+export function resolveLuciPath(path) {
+  return lua.resolveLuciPath(path)
+}
+
+/* ── data fetchers (dispatched to the active adapter) ────────────────── */
+
+export function fetchOverviewStatus() {
+  return activeAdapter().fetchOverviewStatus()
+}
+
+export function fetchIfaceTrafficRates() {
+  return activeAdapter().fetchIfaceTrafficRates()
+}
+
+export function fetchRealtimeConnections() {
+  return activeAdapter().fetchRealtimeConnections()
+}
+
+export function fetchRealtimeBandwidth() {
+  return activeAdapter().fetchRealtimeBandwidth()
+}
+
+export function fetchSystemSnapshot(cpuCoresGuess = 4) {
+  return activeAdapter().fetchSystemSnapshot(cpuCoresGuess)
+}
+
+export function fetchTopProcesses() {
+  return activeAdapter().fetchTopProcesses()
+}
+
+export function fetchStartupEntries(limit = 30) {
+  return activeAdapter().fetchStartupEntries(limit)
+}
+
+export function fetchInstalledPackages(limit = 2000) {
+  return activeAdapter().fetchInstalledPackages(limit)
+}
+
+export function fetchPackagesStorageMeta() {
+  return activeAdapter().fetchPackagesStorageMeta()
+}
+
+export function fetchNetworkLanConfig() {
+  return activeAdapter().fetchNetworkLanConfig()
+}
+
+export function fetchNetworkWanConfig() {
+  return activeAdapter().fetchNetworkWanConfig()
+}
+
+export function fetchDhcpLanIpv6Config() {
+  return activeAdapter().fetchDhcpLanIpv6Config()
+}
+
+export function fetchInterfaceStatusByName(ifaceName) {
+  return activeAdapter().fetchInterfaceStatusByName(ifaceName)
+}
+
+export function fetchInterfaceStatusBatch(ifaceNames = []) {
+  return activeAdapter().fetchInterfaceStatusBatch(ifaceNames)
+}
+
+export function fetchPublicNetworkAddresses() {
+  return activeAdapter().fetchPublicNetworkAddresses()
+}
+
+export function fetchOpenClashToolbarStatus() {
+  return activeAdapter().fetchOpenClashToolbarStatus()
+}
+
+export function fetchOpenClashSettings() {
+  return activeAdapter().fetchOpenClashSettings()
+}
+
+export function fetchAdGuardHomeConfig() {
+  return activeAdapter().fetchAdGuardHomeConfig()
+}
+
+export function fetchAdGuardHomeStatus() {
+  return activeAdapter().fetchAdGuardHomeStatus()
+}
+
+export function fetchDdnsGoConfig() {
+  return activeAdapter().fetchDdnsGoConfig()
+}
+
+export function fetchDdnsGoStatus() {
+  return activeAdapter().fetchDdnsGoStatus()
+}
+
+export function fetchAppFilterStatus() {
+  return activeAdapter().fetchAppFilterStatus()
+}
+
+/* ── diagnostics ─────────────────────────────────────────────────────── */
+
+export async function diagnoseRouterConnection(options = {}) {
+  const username = String(options.username || '').trim() || 'root'
+  const password = String(options.password || '').trim()
+  const checks = []
+  const pushCheck = (name, ok, message) => checks.push({ name, ok, message })
+
+  try {
+    const res = await performRequest('/ubus', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: Date.now(),
+        method: 'call',
+        params: [UBUS_SESSION, 'session', 'login', { username, password }]
+      })
+    })
+
+    if (!res.response.ok) {
+      pushCheck('ubus 接口可达性', false, `HTTP ${res.response.status}`)
+    } else if (res.body?.error) {
+      pushCheck('ubus 接口可达性', false, `RPC error ${res.body.error.code}`)
+    } else {
+      pushCheck('ubus 接口可达性', true, '可访问（返回正常）')
+    }
+  } catch (error) {
+    pushCheck('ubus 接口可达性', false, error?.message || '请求失败')
+  }
+
+  try {
+    const res = await performRequest('/cgi-bin/luci/')
+    const status = res.response.status
+    if (status >= 500) {
+      pushCheck('LuCI 页面可达性', false, `HTTP ${status}`)
+    } else {
+      pushCheck('LuCI 页面可达性', true, status === 403 ? 'HTTP 403（需要登录）' : '页面可访问')
+    }
+  } catch (error) {
+    pushCheck('LuCI 页面可达性', false, error?.message || '请求失败')
+  }
+
+  if (username && password) {
+    try {
+      const state = await loginRouter(username, password)
+      const ok = Boolean(state.luciAuthenticated)
+      pushCheck(
+        'LuCI 登录状态',
+        ok,
+        ok
+          ? `已登录（适配器：${state.adapter || '-'}）${state.warning ? `（${state.warning}）` : ''}`
+          : state.warning || '已登录 ubus，但 LuCI 会话未建立'
+      )
+    } catch (error) {
+      pushCheck('LuCI 登录状态', false, error?.message || '登录失败')
+    }
+  } else {
+    pushCheck('LuCI 登录状态', false, '未提供用户名/密码，未执行登录测试')
+  }
+
+  try {
+    await fetchOverviewStatus()
+    pushCheck('概览数据', true, '可读取')
+  } catch (error) {
+    pushCheck('概览数据', false, error?.message || '读取失败')
+  }
+
+  try {
+    await fetchRealtimeConnections()
+    pushCheck('Realtime 连接数', true, '可读取')
+  } catch (error) {
+    pushCheck('Realtime 连接数', false, error?.message || '读取失败')
+  }
+
+  try {
+    await fetchRealtimeBandwidth()
+    pushCheck('Realtime 流量', true, '可读取')
+  } catch (error) {
+    pushCheck('Realtime 流量', false, error?.message || '读取失败')
+  }
+
+  try {
+    await fetchTopProcesses()
+    pushCheck('Processes 页面', true, '可读取')
+  } catch (error) {
+    pushCheck('Processes 页面', false, error?.message || '读取失败')
+  }
+
+  return {
+    checks,
+    passed: checks.filter((item) => item.ok).length,
+    total: checks.length,
+    sampledAt: Date.now()
+  }
+}
