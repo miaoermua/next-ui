@@ -8,6 +8,7 @@ import {
 } from '../api/router'
 
 export function useRouterAuth(routerDefaults) {
+  const username = routerDefaults?.username || 'root'
   const shouldAutoLogin = routerDefaults?.autoLogin && Boolean(routerDefaults.password)
 
   const [authState, setAuthState] = useState(getRouterAuthState())
@@ -56,7 +57,7 @@ export function useRouterAuth(routerDefaults) {
         }
 
         setAuthState(nextAuthState)
-        const state = await loginRouter('root', credentials.password)
+        const state = await loginRouter(username, credentials.password)
         if (cancelled) {
           return
         }
@@ -106,7 +107,7 @@ export function useRouterAuth(routerDefaults) {
       const nextAuthState = setRouterAddress(credentials.address)
       setAuthState(nextAuthState)
 
-      const state = await loginRouter('root', credentials.password)
+      const state = await loginRouter(username, credentials.password)
       setAuthState(state)
       const suffix = state.warning ? `（注意：${state.warning}）` : ''
       setAuthMessage(`登录成功，已连接 ${state.address}${suffix}`)
@@ -136,7 +137,7 @@ export function useRouterAuth(routerDefaults) {
       setAuthState(nextAuthState)
 
       const result = await diagnoseRouterConnection({
-        username: 'root',
+        username,
         password: credentials.password
       })
       setDiagnostics(result)
