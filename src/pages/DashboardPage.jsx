@@ -842,17 +842,10 @@ export function DashboardPage({ authState, credentials }) {
             <Server size={12} className="shrink-0" />
             <span className="max-w-[14rem] truncate">{authState.address || credentials.address || '—'}</span>
           </span>
-          <span
-            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300"
-            title="路由器运行时间"
-          >
-            <Clock size={12} className="shrink-0" />
-            {formatUptime(systemMetrics.uptime)}
-          </span>
         </div>
       </section>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
           <div className="mb-3 flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
             <Cpu size={16} />
@@ -879,6 +872,22 @@ export function DashboardPage({ authState, credentials }) {
             title={systemMetrics.openwrtVersion || '-'}
           >
             {systemMetrics.openwrtVersion || '-'}
+          </p>
+        </div>
+
+        <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
+          <div className="mb-3 flex items-center gap-2 text-zinc-500 dark:text-zinc-400">
+            <Clock size={16} />
+            <span className="text-sm">运行时间</span>
+          </div>
+          <p
+            className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100"
+            title={formatUptime(systemMetrics.uptime)}
+          >
+            {formatUptime(systemMetrics.uptime)}
+          </p>
+          <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">
+            {systemMetrics.source === 'router' ? '自上次启动以来' : '占位数据'}
           </p>
         </div>
       </div>
