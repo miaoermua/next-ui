@@ -124,7 +124,7 @@ export function setRouterAddress(address) {
  *   1. detect the adapter from the login page fingerprint (works
  *      unauthenticated on both LuCI implementations)
  *   2. ubus session (required by js-luci2, best-effort on lua-luci)
- *   3. LuCI form login — only for lua-luci (sets the sysauth_http cookie the
+ *   3. LuCI form login — only for lua-luci (sets the `sysauth` cookie the
  *      Lua endpoints need). js-luci2 rejects form logins by design, so we
  *      never attempt one there.
  */
@@ -139,41 +139,34 @@ export async function loginRouter(username, password) {
   // unauthenticated on both LuCI implementations.
   await detectAdapter()
 
-  let ubusError = null
-  let luciError = null
-
-  try {
+  if (adapterMode === 'js-luci2') {
+    // Pure ubus. LuCI2 rejects form logins by design (403 +
+    // `x-luci-login-required`), so never attempt one — it would only produce
+    // a bogus "用户名或密码错误" warning.
     await ubusLogin(username, password)
-  } catch (error) {
-    ubusError = error
-  }
 
-  if (adapterMode === 'lua-luci') {
-    // Lua LuCI serves its data over the cookie session, so the form login
-    // is required.
-    try {
-      await luaLuci.luciLogin(username, password)
-      luciSessionActive = true
-    } catch (error) {
-      luciError = error
+    return {
+      ...getRouterAuthState(),
+      warning: ''
     }
   }
-  // js-luci2 works purely over ubus. LuCI2 rejects form logins by design
-  // (403 + `x-luci-login-required`), so we must not attempt one — otherwise
-  // every js box reports a bogus "用户名或密码错误" warning.
 
-  if (adapterMode === 'js-luci2') {
-    if (ubusError) throw ubusError
-  } else if (luciError) {
-    // Lua endpoints need the cookie session; without it nothing would work.
-    throw luciError
+  // lua-luci: the cookie session is what the endpoints need. Lean builds
+  // often refuse ubus `session.login` even with valid credentials (the same
+  // password works for the form but ubus answers code 6), so ubus is
+  // best-effort here and its failure is not a warning.
+  try {
+    await ubusLogin(username, password)
+  } catch {
+    /* best-effort */
   }
 
-  const warning = ubusError?.message || ''
+  await luaLuci.luciLogin(username, password) // throws on wrong credentials
+  luciSessionActive = true
 
   return {
     ...getRouterAuthState(),
-    warning
+    warning: ''
   }
 }
 

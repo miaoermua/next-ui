@@ -44,27 +44,21 @@ const P = {
   appfilterBase: '/admin/network/get_app_filter_base'
 }
 
-let luciStok = ''
 let overviewMetaCache = null
 let previousIfaceTrafficSample = null
 let runtimeCpuModelCache = null
 
-export function getLuciStok() {
-  return luciStok
-}
-
 export function resetLuaLuciSession() {
-  luciStok = ''
   overviewMetaCache = null
   previousIfaceTrafficSample = null
   runtimeCpuModelCache = null
 }
 
+// Lean's Lua LuCI (verified on CatWrt) authenticates purely via the
+// `sysauth` cookie — `;stok=` in the URL is NOT required and actually breaks
+// routing ("No page is registered at '/;stok=...'"), so we never append it.
 export function resolveLuciPath(path) {
   const normalized = path.startsWith('/') ? path : `/${path}`
-  if (luciStok) {
-    return `/cgi-bin/luci/;stok=${luciStok}${normalized}`
-  }
   return `/cgi-bin/luci${normalized}`
 }
 
@@ -78,9 +72,16 @@ export async function luciLogin(username, password) {
 
   // POST to the exact URL the login form posts to (trailing slash matters:
   // Lean's dispatcher serves the auth handler at /cgi-bin/luci/).
+  //
+  // `redirect: 'manual'` is important: the 302 target sits outside
+  // `/router-api`, so an auto-followed redirect lands on the Vite SPA
+  // fallback (200 index.html) and fakes a successful login while the
+  // `sysauth` cookie handling gets lost. With manual redirects we see the
+  // router's real response, and the browser stores its Set-Cookie directly.
   const response = await fetch(resolveApiUrl('/cgi-bin/luci/'), {
     method: 'POST',
     credentials: 'include',
+    redirect: 'manual',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded'
     },
@@ -91,16 +92,62 @@ export async function luciLogin(username, password) {
     throw new Error('LuCI 登录失败：用户名或密码错误')
   }
 
-  if (!response.ok) {
+  if (response.status >= 400) {
     throw new Error(`LuCI 登录请求失败（HTTP ${response.status}）`)
   }
 
-  // Lua LuCI may append the session token to the redirect target
-  try {
-    const match = String(response.url || '').match(/;stok=([A-Za-z0-9]+)/)
-    if (match) luciStok = match[1]
-  } catch {
-    /* ignore */
+  // 2xx with the login page body again = credentials were not accepted
+  // (some builds answer 200 + form instead of 403). 3xx = redirect.
+  if (response.status < 300) {
+    const contentType = response.headers.get('content-type') || ''
+    if (contentType.includes('text/html')) {
+      const text = await response.text()
+      if (text.includes('cbi-input-user') || text.includes('form-login')) {
+        throw new Error('LuCI 登录失败：用户名或密码错误')
+      }
+    }
+  }
+
+  // Some builds only set the `sysauth` cookie on the redirect target, not on
+  // the 302 itself. Follow the Location ourselves — mapped back into the
+  // /router-api prefix so the cookie stays on our origin. (`;stok=` is
+  // stripped: CatWrt rejects stok-bearing paths.)
+  if (response.status >= 300 && response.status < 400) {
+    const location = response.headers.get('location')
+    if (location) {
+      let target = location
+      try {
+        const parsed = new URL(location, 'http://router.local')
+        target = `${parsed.pathname}${parsed.search}`
+      } catch {
+        /* keep the raw location */
+      }
+
+      // Strip a possible `;stok=<token>` segment from the path (CatWrt
+      // rejects stok-bearing URLs; the cookie alone authenticates).
+      const stokParts = target.split(';stok=')
+      if (stokParts.length > 1) {
+        const rest = stokParts[1]
+        const slash = rest.indexOf('/')
+        target = stokParts[0] + (slash >= 0 ? rest.slice(slash) : '')
+      }
+
+      if (target.startsWith('/')) {
+        await fetch(resolveApiUrl(target), { credentials: 'include', redirect: 'manual' })
+      }
+    }
+  }
+
+  // Verify the session really works — cheap authenticated endpoint. This
+  // turns every cookie-handling failure into an honest error instead of a
+  // silent "logged in" state where all data calls 403 afterwards.
+  const probe = await fetch(resolveApiUrl('/admin/status/overview?status=1'), {
+    credentials: 'include',
+    redirect: 'manual'
+  })
+
+  if (probe.status >= 400 || !(probe.headers.get('content-type') || '').includes('application/json')) {
+    throw new Error('LuCI 登录失败：会话未建立')
   }
 
   return true
