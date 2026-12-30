@@ -11,6 +11,8 @@ import { UBUS_SESSION } from './state'
 let session = UBUS_SESSION
 
 export class UbusError extends Error {
+  code
+
   constructor(code, message) {
     super(message || `ubus error ${code}`)
     this.name = 'UbusError'

@@ -10,36 +10,41 @@ matching documentation.
 
 | File | Role |
 |------|------|
-| `src/api/router.js` | public entry — `export * from './router/index.js'` |
-| `src/api/router/index.js` | public API, `loginRouter`, adapter detection, dispatch, diagnostics |
-| `src/api/router/lua-luci.js` | Lean / LEDE Lua LuCI adapter |
-| `src/api/router/js-luci2.js` | ImmortalWrt / OpenWrt JS LuCI2 adapter (ubus) |
-| `src/api/router/ubus.js` | ubus JSON-RPC client |
-| `src/api/router/state.js` | address/scheme state, `normalizeRouterAddress`, `getRouterDefaults` |
-| `src/api/router/transport.js` | `/router-api` transport |
-| `src/api/router/util.js` | shared parsing helpers |
+| `src/api/router.ts` | public entry — `export * from './router/index.ts'` |
+| `src/api/router/index.ts` | public API, `loginRouter`, adapter detection, dispatch, diagnostics |
+| `src/api/router/types.ts` | `RouterApi` adapter contract (both adapters assigned to it) |
+| `src/api/router/lua-luci.ts` | Lean / LEDE Lua LuCI adapter |
+| `src/api/router/js-luci2.ts` | ImmortalWrt / OpenWrt JS LuCI2 adapter (ubus) |
+| `src/api/router/ubus.ts` | ubus JSON-RPC client |
+| `src/api/router/state.ts` | address/scheme state, `normalizeRouterAddress`, `getRouterDefaults` |
+| `src/api/router/transport.ts` | `/router-api` transport |
+| `src/api/router/util.ts` | shared parsing helpers |
 | `docs/api-adapter.md` | user-facing adapter documentation |
 
 Pages import from `../api/router` only — never from the adapter files.
 
 ## Rules
 
-- **Two adapters, one interface.** Every `fetchX` exists in both `lua-luci.js` and
-  `js-luci2.js` with the same return shape. `index.js` dispatches via
+- **Two adapters, one interface.** Every `fetchX` exists in both `lua-luci.ts` and
+  `js-luci2.ts` with the same return shape. `index.ts` dispatches via
   `activeAdapter()`.
-- **Never hard-code one firmware's endpoint in `index.js`.** Detection lives in
+- **Run `pnpm typecheck` before committing API-layer changes.** Both adapter
+  namespaces are assigned to `RouterApi` (`src/api/router/types.ts`), so a
+  missing or signature-drifting function fails the typecheck instead of
+  failing at runtime inside a page.
+- **Never hard-code one firmware's endpoint in `index.ts`.** Detection lives in
   `detectAdapter()` (login-page fingerprint; fallback: overview JSON probe).
 - **Return shapes are the page contract.** Changing a field name requires
   updating the pages too (grep the field in `src/pages/`).
-- `lua-luci.js` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
+- `lua-luci.ts` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
   interface (`cbid.network.Wan.*`, `iface_status/Wan`) — try both.
-- `js-luci2.js` only uses ubus methods present in the default ACL
+- `js-luci2.ts` only uses ubus methods present in the default ACL
   (`system.*`, `luci.*`, `luci-rpc.*`, `network.interface dump`, `uci.get`,
   `file.read`, `rc.list`, `rpc-sys.packagelist`, `service.list`).
   `network.interface.<x> status` is usually **denied** — use `dump`.
 - ubus errors: `-32002` / code 6 = access denied; `-32000` = object not found;
   `result[0] !== 0` = failure. `UbusError.code` carries the code.
-- Missing plugins in `js-luci2.js` return empty defaults (never throw).
+- Missing plugins in `js-luci2.ts` return empty defaults (never throw).
 - OpenClash "is it on?": `toolbar_show` returns all zeros both when stopped and
   when idle — use `fetchOpenClashConnStatus()` (`conn_status` endpoint, `clash`
   = uci main switch) to tell 未开启 from real data.
@@ -58,10 +63,10 @@ Pages import from `../api/router` only — never from the adapter files.
 
 ## Adding a new fetch
 
-1. Add the function to `lua-luci.js` (endpoint: JSON via
+1. Add the function to `lua-luci.ts` (endpoint: JSON via
    `/cgi-bin/luci/admin/...`, or HTML scrape).
-2. Add the same function to `js-luci2.js` (ubus call).
-3. Export a dispatcher in `index.js`:
+2. Add the same function to `js-luci2.ts` (ubus call).
+3. Export a dispatcher in `index.ts`:
    ```js
    export function fetchMyThing() { return activeAdapter().fetchMyThing() }
    ```
@@ -103,3 +108,4 @@ session probe is the success criterion, not the redirect itself.
 | 2026-12-30 | Lazy adapter detection (`ensureAdapter`) so cookie-only sessions without login fingerprint correctly; UPnP card on the network page (miniupnpd running + boot state + switch); nav label 网络设置 → 网络; ArrowUpRight marks on new-page entries. |
 | 2026-12-30 | Socat + Turbo ACC cards on the plugins page (display + switches). CBI writes repack the whole form incl. `cbi.cbe.*` companions (partial POSTs wipe checkboxes); round-trip verified on CatWrt. |
 | 2026-12-30 | Unified top-bar refresh + auto-refresh speed setting (once/1s/5s/off) + hidden diagnostics; fixed network page: WAN section page is case-sensitive `/Wan`; UPnP card shows active TCP/UDP mapping counts via `/admin/services/upnp/status`. |
+| 2026-12-30 | Router API layer moved to TypeScript with a `RouterApi` adapter contract (`pnpm typecheck`); adapters assigned to the interface so missing/drifted functions fail at compile time. |

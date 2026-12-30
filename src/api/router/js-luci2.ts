@@ -404,7 +404,7 @@ function toList(value) {
   return text ? text.split(/[\s,]+/).filter(Boolean) : []
 }
 
-async function uciGet(config, section) {
+async function uciGet(config, section?) {
   try {
     const payload = await ubusCall('uci', 'get', section ? { config, section } : { config })
     const values = payload?.values
@@ -672,7 +672,7 @@ async function isServiceRunning(name) {
     const payload = await ubusCall('service', 'list', { name })
     const entry = payload?.[name]
     const instances = entry?.instances && typeof entry.instances === 'object' ? entry.instances : {}
-    return Object.values(instances).some((instance) => instance && instance.running)
+    return Object.values(instances).some((instance) => instance && (instance as { running?: boolean }).running)
   } catch {
     return false
   }

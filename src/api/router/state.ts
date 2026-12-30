@@ -68,7 +68,7 @@ export function parseBooleanEnv(value, fallback = false) {
 }
 
 export function getRouterDefaults() {
-  const env = (import.meta && import.meta.env) || {}
+  const env = (import.meta.env || {}) as Record<string, string | undefined>
   const envAddress = String(env.VITE_ROUTER_ADDRESS || '').trim()
   const envUsername = String(env.VITE_ROUTER_USERNAME || '').trim() || 'root'
   const envPassword = String(env.VITE_ROUTER_PASSWORD || '')

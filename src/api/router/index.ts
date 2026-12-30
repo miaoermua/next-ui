@@ -21,6 +21,12 @@ import { performRequest } from './transport'
 import { getUbusSessionToken, resetUbusSession, ubusLogin } from './ubus'
 import * as luaLuci from './lua-luci'
 import * as jsLuci2 from './js-luci2'
+import type { RouterApi } from './types'
+
+// Adapter contract: assigning the module namespaces to RouterApi makes a
+// missing or signature-drifting adapter function a typecheck error.
+const luaLuciAdapter: RouterApi = luaLuci
+const jsLuci2Adapter: RouterApi = jsLuci2
 
 export { getRouterDefaults }
 
@@ -92,14 +98,14 @@ let detectPromise = null
  */
 function ensureAdapter() {
   if (adapterMode) {
-    return Promise.resolve(adapterMode === 'lua-luci' ? luaLuci : jsLuci2)
+    return Promise.resolve(adapterMode === 'lua-luci' ? luaLuciAdapter : jsLuci2Adapter)
   }
   if (!detectPromise) {
     detectPromise = detectAdapter().finally(() => {
       detectPromise = null
     })
   }
-  return detectPromise.then(() => (adapterMode === 'lua-luci' ? luaLuci : jsLuci2))
+  return detectPromise.then(() => (adapterMode === 'lua-luci' ? luaLuciAdapter : jsLuci2Adapter))
 }
 
 export function getRouterAuthState() {
@@ -326,7 +332,7 @@ export function setTurboAccOption(option, on) {
 
 /* ── diagnostics ─────────────────────────────────────────────────────── */
 
-export async function diagnoseRouterConnection(options = {}) {
+export async function diagnoseRouterConnection(options: { username?: string; password?: string } = {}) {
   const username = String(options.username || '').trim() || 'root'
   const password = String(options.password || '').trim()
   const checks = []

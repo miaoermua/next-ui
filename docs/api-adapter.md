@@ -12,15 +12,26 @@ The adapter (`lua-luci` or `js-luci2`) is picked automatically after login — p
 ## Files
 
 ```
-src/api/router.js            public entry (re-exports ./router/index.js)
-src/api/router/index.js      public API, login + adapter detection, dispatch, diagnostics
-src/api/router/lua-luci.js   Lean Lua LuCI adapter
-src/api/router/js-luci2.js   ImmortalWrt JS LuCI2 adapter (ubus)
-src/api/router/ubus.js       ubus JSON-RPC client (session login, call, file read)
-src/api/router/state.js      router address/scheme state, normalizeRouterAddress, getRouterDefaults
-src/api/router/transport.js  /router-api proxy transport (headers, performRequest, fetchMaybeJson)
-src/api/router/util.js       shared helpers (bytes, cpu, ip, leases, processes…)
+src/api/router.ts            public entry (re-exports ./router/index.ts)
+src/api/router/index.ts      public API, login + adapter detection, dispatch, diagnostics
+src/api/router/types.ts      RouterApi adapter contract (both adapters assigned to it)
+src/api/router/lua-luci.ts   Lean Lua LuCI adapter
+src/api/router/js-luci2.ts   ImmortalWrt JS LuCI2 adapter (ubus)
+src/api/router/ubus.ts       ubus JSON-RPC client (session login, call, file read)
+src/api/router/state.ts      router address/scheme state, normalizeRouterAddress, getRouterDefaults
+src/api/router/transport.ts  /router-api proxy transport (headers, performRequest, fetchMaybeJson)
+src/api/router/util.ts       shared helpers (bytes, cpu, ip, leases, processes…)
 ```
+
+## Contract & typecheck
+
+The router API layer is TypeScript (`tsconfig.json` covers `src/api`, strict off
+for now — the point is the contract, not full type coverage). `index.ts` assigns
+both adapter module namespaces to the `RouterApi` interface, so a missing or
+signature-drifting adapter function fails `pnpm typecheck` instead of blowing up
+at runtime inside a page. Pages stay JSX and are not type-checked; tighten
+`RouterApi` return shapes (startup entries, OpenClash config, CBI configs) when
+shapes change again.
 
 ## Adapter detection
 
@@ -70,7 +81,7 @@ Lean builds often refuse ubus `session.login` even with valid credentials (form 
 
 ## Public API
 
-All functions are exported from `src/api/router.js`:
+All functions are exported from `src/api/router.ts`:
 
 - auth: `loginRouter`, `getRouterAuthState`, `resetRouterAuth`, `setRouterAddress`,
   `getRouterDefaults`, `diagnoseRouterConnection`, `resolveLuciPath`

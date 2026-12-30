@@ -485,7 +485,7 @@ function parseProcessRowsFromHtml(html) {
 
     trList.forEach((tr, rowIndex) => {
       const cells = Array.from(tr.querySelectorAll('td')).map((cell) => {
-        const hidden = cell.querySelector('input[type="hidden"]')?.value
+        const hidden = (cell.querySelector('input[type="hidden"]') as HTMLInputElement | null)?.value
         if (typeof hidden === 'string' && hidden.trim()) return hidden.trim()
         return cell.textContent?.replace(/\s+/g, ' ').trim() || ''
       })
@@ -502,7 +502,7 @@ function parseProcessRowsFromHtml(html) {
 
   const trMatches = html.match(/<tr[^>]*id="cbi-table-[^"]+"[\s\S]*?<\/tr>/gi) || []
   trMatches.forEach((tr, rowIndex) => {
-    const valueByField = {}
+    const valueByField: Record<string, string> = {}
     Array.from(tr.matchAll(/id="cbid\.table\.[^"]+\.([^"]+)"\s+value="([^"]*)"/gi)).forEach((match) => {
       const field = String(match[1] || '').toLowerCase()
       if (field) valueByField[field] = String(match[2] || '').trim()
@@ -545,16 +545,16 @@ function parseStartupEntriesFromHtml(html) {
     const trList = Array.from(doc.querySelectorAll('tr[id^="cbi-table-"]'))
 
     trList.forEach((tr, index) => {
-      const valueMap = {}
+      const valueMap: Record<string, string> = {}
       Array.from(tr.querySelectorAll('input[id^="cbid.table."]')).forEach((node) => {
         const matched = String(node.id || '').match(/\.([^.]+)$/)
-        if (matched) valueMap[matched[1]] = node.value
+        if (matched) valueMap[matched[1]] = (node as HTMLInputElement).value
       })
       const name = valueMap.name
       if (!name) return
       const priority = Number(valueMap.index)
       const buttons = Array.from(tr.querySelectorAll('input[type="submit"]')).map((input) =>
-        String(input.value || '').trim()
+        String((input as HTMLInputElement).value || '').trim()
       )
       rows.push({
         id: `${name}-${index}`,

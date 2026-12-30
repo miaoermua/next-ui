@@ -17,7 +17,7 @@ export function buildRouterHeaders(extraHeaders = {}) {
   }
 }
 
-export async function performRequest(url, init = {}) {
+export async function performRequest(url, init: RequestInit = {}) {
   const targetUrl = resolveApiUrl(url)
   const response = await fetch(targetUrl, {
     credentials: 'include',
@@ -47,7 +47,7 @@ export async function performRequest(url, init = {}) {
   return { response, body, targetUrl }
 }
 
-export async function fetchMaybeJson(url, init) {
+export async function fetchMaybeJson(url, init: RequestInit = {}) {
   const request = await performRequest(url, init)
 
   if (!request.response.ok) {
