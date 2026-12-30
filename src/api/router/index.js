@@ -82,8 +82,24 @@ async function detectAdapter() {
   return adapterMode
 }
 
-function activeAdapter() {
-  return adapterMode === 'lua-luci' ? luaLuci : jsLuci2
+let detectPromise = null
+
+/**
+ * Resolve the active adapter for a dispatch. When no login has run yet
+ * (adapterMode still null — e.g. cookie-only sessions reused from a
+ * previous browser login) fingerprint the router first; otherwise every
+ * fetch would silently fall back to the ubus adapter and read empty data.
+ */
+function ensureAdapter() {
+  if (adapterMode) {
+    return Promise.resolve(adapterMode === 'lua-luci' ? luaLuci : jsLuci2)
+  }
+  if (!detectPromise) {
+    detectPromise = detectAdapter().finally(() => {
+      detectPromise = null
+    })
+  }
+  return detectPromise.then(() => (adapterMode === 'lua-luci' ? luaLuci : jsLuci2))
 }
 
 export function getRouterAuthState() {
@@ -177,95 +193,135 @@ export function resolveLuciPath(path) {
 /* ── data fetchers (dispatched to the active adapter) ────────────────── */
 
 export function fetchOverviewStatus() {
-  return activeAdapter().fetchOverviewStatus()
+  return ensureAdapter().then((a) => a.fetchOverviewStatus())
 }
 
 export function fetchIfaceTrafficRates() {
-  return activeAdapter().fetchIfaceTrafficRates()
+  return ensureAdapter().then((a) => a.fetchIfaceTrafficRates())
 }
 
 export function fetchRealtimeConnections() {
-  return activeAdapter().fetchRealtimeConnections()
+  return ensureAdapter().then((a) => a.fetchRealtimeConnections())
 }
 
 export function fetchRealtimeBandwidth() {
-  return activeAdapter().fetchRealtimeBandwidth()
+  return ensureAdapter().then((a) => a.fetchRealtimeBandwidth())
 }
 
 export function fetchSystemSnapshot(cpuCoresGuess = 4) {
-  return activeAdapter().fetchSystemSnapshot(cpuCoresGuess)
+  return ensureAdapter().then((a) => a.fetchSystemSnapshot(cpuCoresGuess))
 }
 
 export function fetchTopProcesses() {
-  return activeAdapter().fetchTopProcesses()
+  return ensureAdapter().then((a) => a.fetchTopProcesses())
 }
 
 export function fetchStartupEntries(limit = 30) {
-  return activeAdapter().fetchStartupEntries(limit)
+  return ensureAdapter().then((a) => a.fetchStartupEntries(limit))
 }
 
 export function fetchInstalledPackages(limit = 2000) {
-  return activeAdapter().fetchInstalledPackages(limit)
+  return ensureAdapter().then((a) => a.fetchInstalledPackages(limit))
 }
 
 export function fetchPackagesStorageMeta() {
-  return activeAdapter().fetchPackagesStorageMeta()
+  return ensureAdapter().then((a) => a.fetchPackagesStorageMeta())
 }
 
 export function fetchNetworkLanConfig() {
-  return activeAdapter().fetchNetworkLanConfig()
+  return ensureAdapter().then((a) => a.fetchNetworkLanConfig())
 }
 
 export function fetchNetworkWanConfig() {
-  return activeAdapter().fetchNetworkWanConfig()
+  return ensureAdapter().then((a) => a.fetchNetworkWanConfig())
 }
 
 export function fetchDhcpLanIpv6Config() {
-  return activeAdapter().fetchDhcpLanIpv6Config()
+  return ensureAdapter().then((a) => a.fetchDhcpLanIpv6Config())
 }
 
 export function fetchInterfaceStatusByName(ifaceName) {
-  return activeAdapter().fetchInterfaceStatusByName(ifaceName)
+  return ensureAdapter().then((a) => a.fetchInterfaceStatusByName(ifaceName))
 }
 
 export function fetchInterfaceStatusBatch(ifaceNames = []) {
-  return activeAdapter().fetchInterfaceStatusBatch(ifaceNames)
+  return ensureAdapter().then((a) => a.fetchInterfaceStatusBatch(ifaceNames))
 }
 
 export function fetchPublicNetworkAddresses() {
-  return activeAdapter().fetchPublicNetworkAddresses()
+  return ensureAdapter().then((a) => a.fetchPublicNetworkAddresses())
 }
 
 export function fetchOpenClashToolbarStatus() {
-  return activeAdapter().fetchOpenClashToolbarStatus()
+  return ensureAdapter().then((a) => a.fetchOpenClashToolbarStatus())
 }
 
 export function fetchOpenClashSettings() {
-  return activeAdapter().fetchOpenClashSettings()
+  return ensureAdapter().then((a) => a.fetchOpenClashSettings())
 }
 
 export function fetchOpenClashConnStatus() {
-  return activeAdapter().fetchOpenClashConnStatus()
+  return ensureAdapter().then((a) => a.fetchOpenClashConnStatus())
+}
+
+export function fetchOpenClashConfigName() {
+  return ensureAdapter().then((a) => a.fetchOpenClashConfigName())
+}
+
+export function enableOpenClashConfig() {
+  return ensureAdapter().then((a) => a.enableOpenClashConfig())
+}
+
+export function setStartupEntryEnabled(name, enabled) {
+  return ensureAdapter().then((a) => a.setStartupEntryEnabled(name, enabled))
+}
+
+export function setStartupEntryRunning(name, action) {
+  return ensureAdapter().then((a) => a.setStartupEntryRunning(name, action))
 }
 
 export function fetchAdGuardHomeConfig() {
-  return activeAdapter().fetchAdGuardHomeConfig()
+  return ensureAdapter().then((a) => a.fetchAdGuardHomeConfig())
 }
 
 export function fetchAdGuardHomeStatus() {
-  return activeAdapter().fetchAdGuardHomeStatus()
+  return ensureAdapter().then((a) => a.fetchAdGuardHomeStatus())
 }
 
 export function fetchDdnsGoConfig() {
-  return activeAdapter().fetchDdnsGoConfig()
+  return ensureAdapter().then((a) => a.fetchDdnsGoConfig())
 }
 
 export function fetchDdnsGoStatus() {
-  return activeAdapter().fetchDdnsGoStatus()
+  return ensureAdapter().then((a) => a.fetchDdnsGoStatus())
 }
 
 export function fetchAppFilterStatus() {
-  return activeAdapter().fetchAppFilterStatus()
+  return ensureAdapter().then((a) => a.fetchAppFilterStatus())
+}
+
+export function fetchSocatConfig() {
+  return ensureAdapter().then((a) => a.fetchSocatConfig())
+}
+
+export function setSocatEnabled(on) {
+  return ensureAdapter().then((a) => a.setSocatEnabled(on))
+}
+
+export function setSocatRuleEnabled(ruleId, on) {
+  return ensureAdapter().then((a) => a.setSocatRuleEnabled(ruleId, on))
+}
+
+export function fetchTurboAccConfig() {
+  return ensureAdapter().then((a) => a.fetchTurboAccConfig())
+}
+
+export function fetchUpnpMappings() {
+  return ensureAdapter().then((a) => a.fetchUpnpMappings())
+}
+
+export function setTurboAccOption(option, on) {
+  return ensureAdapter().then((a) => a.setTurboAccOption(option, on))
 }
 
 /* ── diagnostics ─────────────────────────────────────────────────────── */

@@ -7,7 +7,7 @@
  *   network.interface dump, rc.list, rpc-sys.packagelist, uci.get, file.read
  */
 
-import { fetchMaybeJson } from './transport'
+import { fetchMaybeJson, performRequest } from './transport'
 import { ubusCall, ubusReadFile } from './ubus'
 import {
   clamp,
@@ -620,6 +620,53 @@ export async function fetchOpenClashConnStatus() {
   }
 }
 
+// Same Lua-compat endpoints as lua-luci (openclash ships a Lua controller
+// even on JS LuCI builds). See docs/api-adapter.md for the semantics.
+export async function fetchOpenClashConfigName() {
+  const payload = await fetchMaybeJson(
+    `/cgi-bin/luci/admin/services/openclash/config_name?_=${Math.random()}`
+  )
+  if (!payload || typeof payload !== 'object') throw new Error('OpenClash config_name 返回格式无效')
+
+  const configFiles = Array.isArray(payload.config_name)
+    ? payload.config_name.map((entry) => String(entry?.name || entry || '')).filter(Boolean)
+    : []
+
+  return {
+    activeConfig: String(payload.config_path || ''),
+    configFiles
+  }
+}
+
+export async function enableOpenClashConfig() {
+  const { activeConfig } = await fetchOpenClashConfigName()
+  if (!activeConfig) throw new Error('OpenClash 尚未选择配置文件，无法启用')
+
+  const body = new URLSearchParams({ config_name: activeConfig })
+  const { response, body: parsed } = await performRequest('/cgi-bin/luci/admin/services/openclash/switch_config', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  })
+
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (parsed && typeof parsed === 'object' && parsed.status === 'error') {
+    throw new Error(String(parsed.message || 'OpenClash 启用失败'))
+  }
+  return { ok: true, configName: activeConfig }
+}
+
+// The JS LuCI startup page is RPC/token based and the default ubus ACL has no
+// method for init.d enable/disable, so remote startup toggling is not
+// supported here (read-only list still works via rc.list).
+export async function setStartupEntryEnabled() {
+  throw new Error('当前固件（JS LuCI）暂不支持在网页中切换启动项')
+}
+
+export async function setStartupEntryRunning() {
+  throw new Error('当前固件（JS LuCI）暂不支持在网页中切换启动项')
+}
+
 async function isServiceRunning(name) {
   try {
     const payload = await ubusCall('service', 'list', { name })
@@ -755,4 +802,41 @@ export async function fetchAppFilterStatus() {
       Number(baseData.record_enable) === 1 ? '已启用' : Number(baseData.record_enable) === 0 ? '未启用' : '-',
     sampledAt: Date.now()
   }
+}
+
+// Socat / Turbo ACC are Lean Lua LuCI CBI pages with no JS LuCI2 equivalent
+// (the dispatcher pages do not exist on JS builds). Reads return 未安装
+// defaults; writes throw a clear message instead of failing silently.
+export async function fetchSocatConfig() {
+  return { installed: false, enabled: false, rules: [] }
+}
+
+// The upnp status endpoint is a Lua-LuCI-only page on these firmwares.
+export async function fetchUpnpMappings() {
+  return { installed: false, mappings: [] }
+}
+
+export async function fetchTurboAccConfig() {
+  return {
+    installed: false,
+    swFlow: false,
+    sfeFlow: false,
+    bbrCca: false,
+    dnsCaching: false,
+    fullconeNat: false,
+    dnsCachingMode: '-',
+    dnsCachingDns: ''
+  }
+}
+
+export async function setSocatEnabled() {
+  throw new Error('当前固件（JS LuCI）暂不支持在网页中控制 Socat')
+}
+
+export async function setSocatRuleEnabled() {
+  throw new Error('当前固件（JS LuCI）暂不支持在网页中控制 Socat 规则')
+}
+
+export async function setTurboAccOption() {
+  throw new Error('当前固件（JS LuCI）暂不支持在网页中控制 Turbo ACC')
 }

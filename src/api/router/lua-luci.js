@@ -32,17 +32,24 @@ const P = {
   startup: '/admin/system/startup',
   packages: '/admin/system/packages?display=installed',
   networkLan: '/admin/network/network/lan',
-  networkWan: '/admin/network/network/wan',
+  // LuCI dispatch is case-sensitive: lowercase /wan redirects to the network
+  // index (302), the section page is /Wan.
+  networkWan: '/admin/network/network/Wan',
   dhcp: '/admin/network/dhcp',
   openclashToolbar: '/admin/services/openclash/toolbar_show',
   openclashConnStatus: '/admin/services/openclash/conn_status',
+  openclashConfigName: '/admin/services/openclash/config_name',
+  openclashSwitchConfig: '/admin/services/openclash/switch_config',
   openclashSettings: '/admin/services/openclash/settings/',
   adguardHome: '/admin/services/AdGuardHome',
   adguardHomeStatus: '/admin/services/AdGuardHome/status',
   ddnsGo: '/admin/services/ddns-go',
   ddnsGoStatus: '/admin/services/ddnsgo_status',
   appfilterStatus: '/admin/network/get_oaf_status',
-  appfilterBase: '/admin/network/get_app_filter_base'
+  appfilterBase: '/admin/network/get_app_filter_base',
+  socat: '/admin/network/socat',
+  turboAcc: '/admin/network/turboacc',
+  upnpStatus: '/admin/services/upnp/status'
 }
 
 let overviewMetaCache = null
@@ -858,6 +865,372 @@ export async function fetchOpenClashConnStatus() {
   return {
     enabled: payload.clash === true,
     cnPort: String(payload.cn_port || '-')
+  }
+}
+
+/* ── write operations (targeted actions, never full-form saves) ─────── */
+
+// Submits exactly ONE CBI form field, so LuCI dispatches only that button's
+// action. Nothing else in the config gets committed — pending changes made
+// elsewhere stay untouched.
+//
+// Newer LuCI (git-25.x) requires the page's hidden CSRF `token` plus
+// `cbi.submit=1`; without them the dispatch is rejected (still HTTP 200 with
+// the re-rendered page, so callers MUST verify by refetching real state).
+// Controller actions (e.g. openclash switch_config) are exempt — they answer
+// with JSON directly.
+async function postLuciForm(path, fields, token) {
+  const body = new URLSearchParams()
+  if (token) body.set('token', token)
+  body.set('cbi.submit', '1')
+  for (const [key, value] of Object.entries(fields)) body.set(key, String(value))
+
+  const { response } = await performRequest(resolveLuciPath(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    redirect: 'manual'
+  })
+
+  if (response.status >= 400) {
+    throw new Error(`HTTP ${response.status} @ ${path}`)
+  }
+  return true
+}
+
+function findLuciFormToken(html) {
+  const match = String(html || '').match(/name="token" value="([a-f0-9]+)"/i)
+  return match ? match[1] : ''
+}
+
+// Locates one startup-table button by service name + field.
+// The button label is the CURRENT state (启用 = enabled, 停用 = disabled);
+// the endisable write handler toggles based on that state, ignoring the
+// submitted value.
+function findStartupButton(html, name, field) {
+  const safeName = String(name).replace(/[^\w-]/g, '')
+  const re = new RegExp(`name="cbid\\.table\\.[^"]+\\.${safeName}\\.${field}"[^>]*?value="([^"]*)"`, 'i')
+  const match = String(html || '').match(re)
+  if (!match) return null
+
+  const nameMatch = match[0].match(/name="([^"]+)"/)
+  return nameMatch ? { fieldName: nameMatch[1], value: match[1] } : null
+}
+
+// Boot-enable toggle. `enabled` is the desired state; when the service is
+// already in that state this is a no-op (changed: false).
+export async function setStartupEntryEnabled(name, enabled) {
+  const html = await fetchMaybeJson(resolveLuciPath(P.startup))
+  const button = findStartupButton(html, name, 'endisable')
+  if (!button) throw new Error(`未找到启动项：${name}`)
+
+  const currentlyEnabled = button.value.includes('启用')
+  if (currentlyEnabled === Boolean(enabled)) return { ok: true, changed: false }
+
+  await postLuciForm(P.startup, { [button.fieldName]: button.value }, findLuciFormToken(html))
+  return { ok: true, changed: true }
+}
+
+// Immediate run control: action is 'start' | 'stop' | 'restart'.
+export async function setStartupEntryRunning(name, action) {
+  const html = await fetchMaybeJson(resolveLuciPath(P.startup))
+  const button = findStartupButton(html, name, action)
+  if (!button) throw new Error(`未找到启动项 ${name} 的 ${action} 操作`)
+
+  await postLuciForm(P.startup, { [button.fieldName]: button.value }, findLuciFormToken(html))
+  return { ok: true }
+}
+
+// OpenClash main switch. `start_service` refuses to run while
+// uci openclash.config.enable != 1, and no action writes enable=0 cleanly —
+// so turning OpenClash ON goes through switch_config with the CURRENT config
+// file (writes enable=1, commits, restarts in the background); turning it
+// OFF uses the startup stop/disable buttons. See docs/api-adapter.md.
+export async function fetchOpenClashConfigName() {
+  const payload = await fetchMaybeJson(resolveLuciPath(`${P.openclashConfigName}?_=${Math.random()}`))
+  if (!payload || typeof payload !== 'object') throw new Error('OpenClash config_name 返回格式无效')
+
+  // config_name is the list of files under /etc/openclash/config/
+  // ([{name}, ...]); config_path is the ACTIVE config basename (uci).
+  const configFiles = Array.isArray(payload.config_name)
+    ? payload.config_name.map((entry) => String(entry?.name || entry || '')).filter(Boolean)
+    : []
+
+  return {
+    activeConfig: String(payload.config_path || ''),
+    configFiles
+  }
+}
+
+export async function enableOpenClashConfig() {
+  const { activeConfig } = await fetchOpenClashConfigName()
+  if (!activeConfig) throw new Error('OpenClash 尚未选择配置文件，无法启用')
+
+  const body = new URLSearchParams({ config_name: activeConfig })
+  const { response, body: parsed } = await performRequest(resolveLuciPath(P.openclashSwitchConfig), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString()
+  })
+
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (parsed && typeof parsed === 'object' && parsed.status === 'error') {
+    throw new Error(String(parsed.message || 'OpenClash 启用失败'))
+  }
+  return { ok: true, configName: activeConfig }
+}
+
+// ---------------------------------------------------------------------------
+// Socat / Turbo ACC — Lean Lua LuCI CBI pages.
+//
+// These pages have no dedicated action endpoints, so control means
+// submitting the CBI form. A partial POST is destructive on CBI pages
+// (options missing from the POST get written as empty), so we repack a
+// faithful save: checked checkboxes keep their value, unchecked ones stay
+// out (same as the browser form), text values and selected options are
+// echoed back unchanged, and only the target field is overridden. Hidden
+// mirrors (`id="cbid.…"` without `name`, e.g. socat rule ports) carry the
+// current text values — we submit them under their id so nothing is wiped.
+// ---------------------------------------------------------------------------
+
+function cbiAttr(tag, name) {
+  const match = tag.match(new RegExp(`${name}="([^"]*)"`, 'i'))
+  return match ? match[1] : ''
+}
+
+function parseCbiFormState(html) {
+  const text = String(html || '')
+  const token = findLuciFormToken(text)
+  const fields = new Map()
+  // LuCI renders a hidden `cbi.cbe.<name>` companion for every checkbox and
+  // the dispatcher relies on them: submitting checked checkboxes WITHOUT the
+  // companions zeroes the whole checkbox set (verified on CatWrt).
+  const cbe = new Map()
+
+  const inputRe = /<input[^>]*>/gi
+  let match = null
+  while ((match = inputRe.exec(text)) != null) {
+    const tag = match[0]
+    const type = cbiAttr(tag, 'type').toLowerCase()
+    const value = decodeHtml(cbiAttr(tag, 'value'))
+    if (type === 'checkbox') {
+      const name = cbiAttr(tag, 'name')
+      if (!name.startsWith('cbid.')) continue
+      fields.set(name, { kind: 'checkbox', value: cbiAttr(tag, 'value') || '1', checked: /\bchecked\b/i.test(tag) })
+    } else if (type === 'text') {
+      const name = cbiAttr(tag, 'name')
+      if (!name.startsWith('cbid.')) continue
+      fields.set(name, { kind: 'text', value, checked: false })
+    } else if (type === 'hidden') {
+      const name = cbiAttr(tag, 'name')
+      if (name.startsWith('cbi.cbe.')) {
+        cbe.set(name, value)
+        continue
+      }
+      const id = cbiAttr(tag, 'id')
+      if (!id.startsWith('cbid.') || fields.has(id)) continue
+      fields.set(id, { kind: 'text', value, checked: false })
+    }
+  }
+
+  const selectRe = /<select[^>]*name="(cbid\.[^"]*)"[^>]*>([\s\S]*?)<\/select>/gi
+  while ((match = selectRe.exec(text)) != null) {
+    const body = match[2]
+    const selected =
+      body.match(/<option[^>]*selected[^>]*value="([^"]*)"/i) ||
+      body.match(/<option[^>]*value="([^"]*)"[^>]*selected/i)
+    const value = selected ? selected[1] : (body.match(/<option[^>]*value="([^"]*)"/i)?.[1] ?? '')
+    fields.set(match[1], { kind: 'select', value: decodeHtml(value), checked: false })
+  }
+
+  return { token, fields, cbe }
+}
+
+function repackCbiSubmission(state, overrides = {}) {
+  const body = new URLSearchParams()
+  if (state.token) body.set('token', state.token)
+  body.set('cbi.submit', '1')
+  for (const [name, value] of state.cbe) body.set(name, value)
+  for (const [name, field] of state.fields) {
+    const hasOverride = Object.prototype.hasOwnProperty.call(overrides, name)
+    if (field.kind === 'checkbox') {
+      const checked = hasOverride ? Boolean(overrides[name]) : field.checked
+      if (checked) body.set(name, field.value || '1')
+      continue
+    }
+    body.set(name, hasOverride ? String(overrides[name]) : field.value)
+  }
+  return body.toString()
+}
+
+async function postCbiBody(path, bodyString) {
+  const { response } = await performRequest(resolveLuciPath(path), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: bodyString,
+    redirect: 'manual'
+  })
+  if (response.status >= 400) throw new Error(`HTTP ${response.status} @ ${path}`)
+  return true
+}
+
+// Returns the page HTML, or null when the app is not installed on this
+// firmware (404 / non-CBI body) so callers can show 未安装.
+async function fetchCbiPage(path) {
+  try {
+    const html = await fetchMaybeJson(resolveLuciPath(path))
+    return typeof html === 'string' && html.includes('cbid.') ? html : null
+  } catch {
+    return null
+  }
+}
+
+const SOCAT_RULE_TEXT_KEYS = {
+  remarks: 'remarks',
+  listen_port: 'listenPort',
+  dest_ip: 'destIp',
+  dest_port: 'destPort',
+  dest_proto: 'destProto',
+  family: 'family'
+}
+
+export async function fetchSocatConfig() {
+  const html = await fetchCbiPage(P.socat)
+  if (!html) return { installed: false, enabled: false, rules: [] }
+
+  const { fields } = parseCbiFormState(html)
+  const globalEnabled = Boolean(fields.get('cbid.socat.global.enable')?.checked)
+
+  const rules = new Map()
+  for (const [name, field] of fields) {
+    const matched = name.match(/^cbid\.socat\.([a-f0-9]+)\.([a-z_]+)$/)
+    if (!matched || matched[1] === 'global') continue
+    const [, id, option] = matched
+    if (!rules.has(id)) {
+      rules.set(id, {
+        id,
+        remarks: '-',
+        enabled: false,
+        firewallAccept: false,
+        listenPort: '-',
+        destIp: '-',
+        destPort: '-',
+        destProto: '-',
+        family: '-'
+      })
+    }
+    const rule = rules.get(id)
+    if (field.kind === 'checkbox') {
+      if (option === 'enable') rule.enabled = field.checked
+      if (option === 'firewall_accept') rule.firewallAccept = field.checked
+      if (option in SOCAT_RULE_TEXT_KEYS) rule[SOCAT_RULE_TEXT_KEYS[option]] = field.checked ? '1' : '0'
+      continue
+    }
+    const key = SOCAT_RULE_TEXT_KEYS[option]
+    if (key) rule[key] = field.value || '-'
+  }
+
+  return { installed: true, enabled: globalEnabled, rules: [...rules.values()] }
+}
+
+export async function setSocatEnabled(on) {
+  const html = await fetchCbiPage(P.socat)
+  if (!html) throw new Error('Socat 未安装')
+  const state = parseCbiFormState(html)
+  const name = 'cbid.socat.global.enable'
+  if (!state.fields.has(name)) throw new Error('Socat 页面没有全局开关')
+  await postCbiBody(P.socat, repackCbiSubmission(state, { [name]: Boolean(on) }))
+  return { ok: true, changed: true }
+}
+
+export async function setSocatRuleEnabled(ruleId, on) {
+  const html = await fetchCbiPage(P.socat)
+  if (!html) throw new Error('Socat 未安装')
+  const state = parseCbiFormState(html)
+  const name = `cbid.socat.${ruleId}.enable`
+  if (!state.fields.has(name)) throw new Error('Socat 页面没有该规则')
+  await postCbiBody(P.socat, repackCbiSubmission(state, { [name]: Boolean(on) }))
+  return { ok: true, changed: true }
+}
+
+export async function fetchTurboAccConfig() {
+  const html = await fetchCbiPage(P.turboAcc)
+  if (!html) {
+    return {
+      installed: false,
+      swFlow: false,
+      sfeFlow: false,
+      bbrCca: false,
+      dnsCaching: false,
+      fullconeNat: false,
+      dnsCachingMode: '-',
+      dnsCachingDns: ''
+    }
+  }
+
+  const { fields } = parseCbiFormState(html)
+  const bool = (key) => Boolean(fields.get(`cbid.turboacc.config.${key}`)?.checked)
+  const select = (key) => String(fields.get(`cbid.turboacc.config.${key}`)?.value || '')
+
+  return {
+    installed: true,
+    swFlow: bool('sw_flow'),
+    sfeFlow: bool('sfe_flow'),
+    bbrCca: bool('bbr_cca'),
+    dnsCaching: bool('dns_caching'),
+    fullconeNat: select('fullcone_nat') === '1',
+    dnsCachingMode: select('dns_caching_mode') || '-',
+    dnsCachingDns: String(fields.get('cbid.turboacc.config.dns_caching_dns')?.value || '')
+  }
+}
+
+const TURBO_ACC_CHECKBOXES = {
+  swFlow: 'sw_flow',
+  sfeFlow: 'sfe_flow',
+  bbrCca: 'bbr_cca',
+  dnsCaching: 'dns_caching'
+}
+
+export async function setTurboAccOption(option, on) {
+  const html = await fetchCbiPage(P.turboAcc)
+  if (!html) throw new Error('Turbo ACC 未安装')
+  const state = parseCbiFormState(html)
+
+  let name
+  let overrides
+  if (option === 'fullconeNat') {
+    name = 'cbid.turboacc.config.fullcone_nat'
+    overrides = { [name]: on ? '1' : '0' }
+  } else {
+    const key = TURBO_ACC_CHECKBOXES[option]
+    if (!key) throw new Error(`未知的 Turbo ACC 选项：${option}`)
+    name = `cbid.turboacc.config.${key}`
+    overrides = { [name]: Boolean(on) }
+  }
+  if (!state.fields.has(name)) throw new Error('Turbo ACC 页面没有该选项')
+
+  await postCbiBody(P.turboAcc, repackCbiSubmission(state, overrides))
+  return { ok: true, changed: true }
+}
+
+// Active UPnP port mappings (miniupnpd leases). The LuCI upnp page fills its
+// "active redirects" table from this JSON endpoint; anything non-array (404,
+// login page, JS builds without the page) reads as 未安装.
+export async function fetchUpnpMappings() {
+  try {
+    const data = await fetchMaybeJson(resolveLuciPath(P.upnpStatus))
+    if (!Array.isArray(data)) return { installed: false, mappings: [] }
+    return {
+      installed: true,
+      mappings: data.map((item) => ({
+        proto: String(item?.proto || '-').toUpperCase(),
+        extPort: String(item?.extport ?? '-'),
+        intAddr: String(item?.intaddr || '-'),
+        descr: String(item?.descr || '')
+      }))
+    }
+  } catch {
+    return { installed: false, mappings: [] }
   }
 }
 
