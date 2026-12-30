@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'preact/hooks'
+import { PowerOff } from 'lucide-react'
 import {
   fetchInterfaceStatusBatch,
+  fetchOpenClashConnStatus,
   fetchOpenClashSettings,
   fetchOpenClashToolbarStatus,
   setRouterAddress
@@ -218,7 +220,7 @@ function VpnCardSkeleton() {
   )
 }
 
-function OpenClashStatusCard({ status, loading, error, zashboardUrl, luciSettingsUrl }) {
+function OpenClashStatusCard({ status, loading, error, enabled, zashboardUrl, luciSettingsUrl }) {
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-700 dark:bg-zinc-900">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -253,6 +255,16 @@ function OpenClashStatusCard({ status, loading, error, zashboardUrl, luciSetting
 
       {error ? (
         <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>
+      ) : enabled === false ? (
+        <div className="flex items-center gap-3 rounded-lg border border-zinc-200 bg-zinc-50 px-4 py-4 dark:border-zinc-700 dark:bg-zinc-800">
+          <PowerOff size={18} className="shrink-0 text-zinc-400 dark:text-zinc-500" />
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">未开启</p>
+            <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+              OpenClash 主开关未启用，无运行数据。可在路由器的 OpenClash 设置页开启后刷新。
+            </p>
+          </div>
+        </div>
       ) : status ? (
         <>
           <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-3 lg:grid-cols-6">
@@ -303,6 +315,8 @@ export function VpnPage({ credentials, authState }) {
   const [loadedOnce, setLoadedOnce] = useState(false)
   const [openClash, setOpenClash] = useState(null)
   const [openClashAvailable, setOpenClashAvailable] = useState(false)
+  // null = unknown (endpoint unreachable), false = main switch off.
+  const [openClashEnabled, setOpenClashEnabled] = useState(null)
   const [openClashLoading, setOpenClashLoading] = useState(false)
   const [openClashError, setOpenClashError] = useState('')
   const [openClashSettings, setOpenClashSettings] = useState({
@@ -386,13 +400,18 @@ export function VpnPage({ credentials, authState }) {
     setOpenClashError('')
 
     try {
-      const [data, settings] = await Promise.all([
+      const [data, settings, connStatus] = await Promise.all([
         fetchOpenClashToolbarStatus(),
         fetchOpenClashSettings().catch(() => ({
           dashboardPort: '-',
           dashboardSecret: ''
-        }))
+        })),
+        // Best-effort: if conn_status is unavailable we keep showing data
+        // rather than falsely claiming OpenClash is off.
+        fetchOpenClashConnStatus().catch(() => null)
       ])
+
+      setOpenClashEnabled(connStatus ? connStatus.enabled : null)
 
       setOpenClashSettings({
         dashboardPort: settings.dashboardPort || '-',
@@ -415,6 +434,7 @@ export function VpnPage({ credentials, authState }) {
       setOpenClashAvailable(true)
     } catch (error) {
       setOpenClashError(error?.message || '读取 OpenClash 数据失败。')
+      setOpenClashEnabled(null)
     } finally {
       setOpenClashLoading(false)
     }
@@ -443,6 +463,7 @@ export function VpnPage({ credentials, authState }) {
       setStatusText('未登录路由器，无法读取 VPN 数据。')
       setOpenClash(null)
       setOpenClashAvailable(false)
+      setOpenClashEnabled(null)
       setOpenClashSettings({ dashboardPort: '-', dashboardSecret: '' })
       return
     }
@@ -488,6 +509,7 @@ export function VpnPage({ credentials, authState }) {
         <VpnCardSkeleton />
       ) : openClashAvailable ? (
         <OpenClashStatusCard
+          enabled={openClashEnabled}
           error={openClashError}
           loading={openClashLoading}
           luciSettingsUrl={luciOpenClashSettingsUrl}
