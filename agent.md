@@ -59,8 +59,10 @@ Pages import from `../api/router` only — never from the adapter files.
   opened Chrome tab (Chrome Relay) to probe endpoints or eval the adapter.
 
 Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
-`fetch` to rewrite `/router-api` → `http://<router>` and keep a tiny cookie jar
-(handle 302 manually: read `set-cookie`, then follow `location`).
+`fetch` to rewrite `/router-api` → `http://<router>` and keep a tiny cookie jar.
+Note: in a real browser, `redirect: 'manual'` + a 302 yields an opaque response
+(status 0, unreadable headers) — the cookie is still stored; the post-login
+session probe is the success criterion, not the redirect itself.
 
 ## Debugging tips
 
@@ -68,6 +70,8 @@ Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
 |---------|-------|-----|
 | `登录失败：用户名或密码错误（ubus code 6）` | wrong password | check credentials |
 | `LuCI 登录请求失败（HTTP 403）` | form login rejected | wrong creds / locked out |
+| `LuCI 登录失败：会话未建立` | cookie not stored/sent | every fetch must carry `x-router-host` (proxy falls back to 199 without it); check `Set-Cookie` path rewrite |
+| login works via curl but fails in the app | request sent to the wrong router | bare `fetch` calls without `x-router-host` hit the proxy fallback — all adapter fetches must use `buildRouterHeaders()` |
 | adapter detected as `js-luci2` on a Lean box | login page fingerprint missed | check `GET /cgi-bin/luci/` contains `form-login` / `xhr.js` |
 | Lean WAN card all `-` | interface named `Wan` not `wan` | handled: fallback page `/admin/network/network/Wan` |
 | ImmortalWrt WAN card empty | VM has no `wan` iface | default-route interface used as uplink |

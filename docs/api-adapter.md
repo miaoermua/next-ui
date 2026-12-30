@@ -39,15 +39,19 @@ Fallback (ambiguous page): probe `/admin/status/overview?status=1` — JSON obje
    Required for `js-luci2`, best-effort on `lua-luci` (a ubus failure there only produces a `warning`).
 3. **LuCI form login — only on `lua-luci`** — `POST /cgi-bin/luci/` (trailing slash:
    Lean's dispatcher serves the auth handler there, exactly like the browser form)
-   with `luci_username` / `luci_password`, `redirect: 'manual'`.
-   - The router answers 302 + `Set-Cookie: sysauth=<token>`; we follow the Location
-     ourselves (mapped back into `/router-api`) because some builds only set the
-     cookie on the redirect target. Auto-following would land on the Vite SPA
-     fallback and fake success.
+   with `luci_username` / `luci_password`, `redirect: 'manual'`, and the
+   `x-router-host` / `x-router-scheme` headers (without them the proxy would send
+   the request to the fallback router).
+   - The router answers 302 + `Set-Cookie: sysauth=<token>`. Chrome reports such a
+     redirect as an opaque response (status 0, no readable headers) but still
+     stores the cookie, so we never read the Location — auto-following would land
+     on the Vite SPA fallback and fake success anyway.
    - Lean authenticates via the `sysauth` cookie alone — `;stok=` is never used
      (CatWrt rejects stok-bearing paths: "No page is registered at '/;stok=...'").
-   - HTTP 403/401 → wrong credentials; 2xx + login-page body → wrong credentials.
-   - Finally the session is verified against `/admin/status/overview?status=1`
+   - HTTP 403/401 is the only "wrong credentials" signal. A 2xx-body check for the
+     login form misfires when an existing session makes the router answer 200 +
+     admin markup (which also contains `cbi-input-*` ids), so it was removed.
+   - Finally the session is verified against `/cgi-bin/luci/admin/status/overview?status=1`
      (must answer JSON) — a silent cookie failure becomes an honest
      "会话未建立" error instead of 403s on every data call afterwards.
    `js-luci2` rejects form logins by design (403 + `x-luci-login-required`), so no
