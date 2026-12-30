@@ -11,6 +11,7 @@ import {
   Moon,
   Puzzle,
   RefreshCw,
+  ArrowUpRight,
   Server,
   Shield,
   HardDrive,
@@ -41,7 +42,7 @@ import { NetworkSettingsPage } from './pages/NetworkSettingsPage'
 
 const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: Gauge },
-  { id: 'network', label: '网络设置', icon: Network },
+  { id: 'network', label: '网络', icon: Network },
   { id: 'terminal', label: '终端', icon: Terminal },
   { id: 'packages', label: '软件包', icon: HardDrive },
   { id: 'services', label: '服务', icon: Wrench },
@@ -173,11 +174,15 @@ function SettingsModal({
   authMessage,
   diagnostics,
   diagnosticsLoading,
+  diagnosticsOpen,
   onCredentialChange,
   onLogin,
   onLogout,
   onRunDiagnostics,
-  onToggleAutoLogin
+  onToggleAutoLogin,
+  onToggleDiagnostics,
+  refreshMode,
+  onRefreshModeChange
 }) {
   const shouldRender = useAnimatedVisibility(open)
 
@@ -289,6 +294,27 @@ function SettingsModal({
                 </button>
               </div>
 
+              {/* 自动刷新速度 */}
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50/60 px-3 py-2 dark:border-zinc-700 dark:bg-zinc-900/40">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-zinc-900 dark:text-zinc-100">自动刷新</p>
+                  <p className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                    数据视图的刷新速度；彻底关闭后流量视图停止采样
+                  </p>
+                </div>
+                <select
+                  aria-label="自动刷新速度"
+                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200"
+                  onChange={(event) => onRefreshModeChange(event.target.value)}
+                  value={refreshMode}
+                >
+                  <option value="once">只读一次</option>
+                  <option value="1000">1 秒</option>
+                  <option value="5000">5 秒</option>
+                  <option value="off">彻底关闭</option>
+                </select>
+              </div>
+
               {/* 操作按钮 */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -310,11 +336,11 @@ function SettingsModal({
                 <button
                   className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-2 text-sm text-zinc-700 transition hover:bg-zinc-100 disabled:opacity-60 dark:border-zinc-600 dark:bg-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-600"
                   disabled={diagnosticsLoading}
-                  onClick={onRunDiagnostics}
+                  onClick={onToggleDiagnostics}
                   type="button"
                 >
                   <Activity size={14} />
-                  {diagnosticsLoading ? '诊断中…' : '运行诊断'}
+                  诊断
                 </button>
               </div>
 
@@ -386,12 +412,14 @@ function SettingsModal({
             </div>
           </section>
 
-          <LoginDiagnosticsCard
-            diagnostics={diagnostics}
-            loading={diagnosticsLoading}
-            onRun={onRunDiagnostics}
-            targetAddress={credentials.address}
-          />
+          {diagnosticsOpen ? (
+            <LoginDiagnosticsCard
+              diagnostics={diagnostics}
+              loading={diagnosticsLoading}
+              onRun={onRunDiagnostics}
+              targetAddress={credentials.address}
+            />
+          ) : null}
         </div>
       </section>
     </div>
@@ -489,6 +517,17 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [hasPromptedLogin, setHasPromptedLogin] = useState(false)
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false)
+  const [refreshMode, setRefreshMode] = useState(() => {
+    const saved = window.localStorage.getItem('router.refreshMode')
+    return saved === 'once' || saved === 'off' || saved === '1000' || saved === '5000' ? saved : '5000'
+  })
+
+  const handleRefreshModeChange = (mode) => {
+    setRefreshMode(mode)
+    window.localStorage.setItem('router.refreshMode', mode)
+  }
   const { theme, isDark, setTheme } = useTheme()
   const {
     authState,
@@ -525,6 +564,12 @@ function App() {
   const luciQuickUrl = `http://${String(credentials.address || '')
     .replace(/^https?:\/\//i, '')
     .replace(/\/$/, '')}/cgi-bin/luci?luci_username=root&luci_password=${encodeURIComponent(credentials.password || '')}`
+
+  // Diagnostics stay hidden until asked for; opening runs a fresh check.
+  const handleToggleDiagnostics = () => {
+    setDiagnosticsOpen(true)
+    runDiagnostics()
+  }
 
   useEffect(() => {
     if (autoLoginTried) {
@@ -580,11 +625,18 @@ function App() {
 
   const renderContent = () => {
     if (activePage === 'dashboard') {
-      return <DashboardPage authState={authState} credentials={credentials} />
+      return (
+        <DashboardPage
+          authState={authState}
+          credentials={credentials}
+          refreshMode={refreshMode}
+          refreshTick={refreshTick}
+        />
+      )
     }
 
     if (activePage === 'network') {
-      return <NetworkSettingsPage />
+      return <NetworkSettingsPage refreshMode={refreshMode} refreshTick={refreshTick} />
     }
 
     if (activePage === 'terminal') {
@@ -592,19 +644,19 @@ function App() {
     }
 
     if (activePage === 'packages') {
-      return <InstalledPackagesPage />
+      return <InstalledPackagesPage refreshMode={refreshMode} refreshTick={refreshTick} />
     }
 
     if (activePage === 'services') {
-      return <ServicesPage credentials={credentials} />
+      return <ServicesPage credentials={credentials} refreshMode={refreshMode} refreshTick={refreshTick} />
     }
 
     if (activePage === 'plugins') {
-      return <PluginsPage authState={authState} credentials={credentials} />
+      return <PluginsPage authState={authState} credentials={credentials} refreshMode={refreshMode} refreshTick={refreshTick} />
     }
 
     if (activePage === 'vpn') {
-      return <VpnPage authState={authState} credentials={credentials} />
+      return <VpnPage authState={authState} credentials={credentials} refreshMode={refreshMode} refreshTick={refreshTick} />
     }
 
     const page = PAGE_CONTENT[activePage]
@@ -636,6 +688,10 @@ function App() {
         onLogin={handleLogin}
         onLogout={handleLogout}
         onRunDiagnostics={runDiagnostics}
+        onToggleDiagnostics={handleToggleDiagnostics}
+        onRefreshModeChange={handleRefreshModeChange}
+        refreshMode={refreshMode}
+        diagnosticsOpen={diagnosticsOpen}
         onThemeChange={handleThemeChange}
         onToggleAutoLogin={toggleAutoLogin}
         onToggleTheme={toggleTheme}
@@ -718,14 +774,25 @@ function App() {
 
           <div className="flex items-center gap-2">
             <a
-              className="hidden rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:block"
+              className="hidden rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs text-zinc-700 transition hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700 sm:inline-flex sm:items-center sm:gap-1"
               href={luciQuickUrl}
               rel="noreferrer"
               target="_blank"
               title={luciQuickUrl}
             >
               LuCI 入口
+              <ArrowUpRight className="h-3 w-3" />
             </a>
+
+            <button
+              aria-label="刷新当前页面"
+              className="rounded-lg border border-zinc-200 bg-white p-2 text-zinc-600 hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+              onClick={() => setRefreshTick((tick) => tick + 1)}
+              title="手动刷新当前页面"
+              type="button"
+            >
+              <RefreshCw size={18} />
+            </button>
 
             <button
               aria-label="关于 next-ui"
