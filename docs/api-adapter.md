@@ -73,9 +73,9 @@ All functions are exported from `src/api/router.js`:
 - network: `fetchNetworkLanConfig`, `fetchNetworkWanConfig`,
   `fetchDhcpLanIpv6Config`, `fetchInterfaceStatusByName`,
   `fetchInterfaceStatusBatch`, `fetchPublicNetworkAddresses`
-- plugins: `fetchOpenClashToolbarStatus`, `fetchOpenClashSettings`,
-  `fetchAdGuardHomeConfig`, `fetchAdGuardHomeStatus`, `fetchDdnsGoConfig`,
-  `fetchDdnsGoStatus`, `fetchAppFilterStatus`
+- plugins: `fetchOpenClashToolbarStatus`, `fetchOpenClashConnStatus`,
+  `fetchOpenClashSettings`, `fetchAdGuardHomeConfig`, `fetchAdGuardHomeStatus`,
+  `fetchDdnsGoConfig`, `fetchDdnsGoStatus`, `fetchAppFilterStatus`
 
 ### `fetchOverviewStatus()` shape
 
@@ -101,6 +101,7 @@ All functions are exported from `src/api/router.js`:
   `/admin/status/overview?status=1`, `/admin/network/iface_status/<iface,...>`,
   `/admin/status/realtime/connections_status`,
   `/admin/services/openclash/toolbar_show`,
+  `/admin/services/openclash/conn_status`,
   `/admin/services/AdGuardHome/status`, `/admin/services/ddnsgo_status`,
   `/admin/network/get_oaf_status`, `/admin/network/get_app_filter_base`
 - HTML pages scraped by CBI field id (`cbid.*`):
@@ -128,7 +129,11 @@ All functions are exported from `src/api/router.js`:
   is used as the "wan-ish" interface (traffic, addresses, WAN card).
 - Traffic counters come from `luci-rpc.getNetworkDevices` stats.
 - OpenClash's `toolbar_show` endpoint still works on ImmortalWrt via the cookie
-  session (luci-compat controller).
+  session (luci-compat controller); `conn_status` works the same way.
+- `toolbar_show` returns all-zero JSON both when OpenClash is stopped and when
+  it runs idle, so it cannot signal "off". `conn_status` exposes the main
+  switch (`clash` = `uci openclash.config.enable == "1"`); the VPN page uses it
+  to show 未开启 instead of stale zero data.
 - Plugin configs read through `uci.get` (`openclash.config`, `AdGuardHome`,
   `ddns-go`); service state from `service.list`. Missing plugins return empty
   defaults instead of throwing.

@@ -244,6 +244,10 @@ export function fetchOpenClashSettings() {
   return activeAdapter().fetchOpenClashSettings()
 }
 
+export function fetchOpenClashConnStatus() {
+  return activeAdapter().fetchOpenClashConnStatus()
+}
+
 export function fetchAdGuardHomeConfig() {
   return activeAdapter().fetchAdGuardHomeConfig()
 }

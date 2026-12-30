@@ -604,6 +604,22 @@ export async function fetchOpenClashSettings() {
   }
 }
 
+// Same Lua-compat controller endpoint as lua-luci: `clash` reflects
+// uci openclash.config.enable == "1" (the main switch). toolbar_show returns
+// all zeros both when stopped and when running idle, so this is the
+// authoritative "is OpenClash enabled" signal.
+export async function fetchOpenClashConnStatus() {
+  const payload = await fetchMaybeJson(
+    `/cgi-bin/luci/admin/services/openclash/conn_status?_=${Math.random()}`
+  )
+  if (!payload || typeof payload !== 'object') throw new Error('OpenClash conn_status 返回格式无效')
+
+  return {
+    enabled: payload.clash === true,
+    cnPort: String(payload.cn_port || '-')
+  }
+}
+
 async function isServiceRunning(name) {
   try {
     const payload = await ubusCall('service', 'list', { name })

@@ -35,6 +35,7 @@ const P = {
   networkWan: '/admin/network/network/wan',
   dhcp: '/admin/network/dhcp',
   openclashToolbar: '/admin/services/openclash/toolbar_show',
+  openclashConnStatus: '/admin/services/openclash/conn_status',
   openclashSettings: '/admin/services/openclash/settings/',
   adguardHome: '/admin/services/AdGuardHome',
   adguardHomeStatus: '/admin/services/AdGuardHome/status',
@@ -844,6 +845,20 @@ function parseOpenClashSettingsFromHtml(html) {
 export async function fetchOpenClashSettings() {
   const html = await fetchMaybeJson(resolveLuciPath(P.openclashSettings))
   return { ...parseOpenClashSettingsFromHtml(html), sampledAt: Date.now() }
+}
+
+// conn_status exposes OpenClash's main switch: `clash` is true only when
+// uci openclash.config.enable == "1". toolbar_show cannot tell "stopped" from
+// "running but idle" (it returns all zeros in both cases), so this is the
+// authoritative "is OpenClash enabled" signal.
+export async function fetchOpenClashConnStatus() {
+  const payload = await fetchMaybeJson(resolveLuciPath(`${P.openclashConnStatus}?_=${Math.random()}`))
+  if (!payload || typeof payload !== 'object') throw new Error('OpenClash conn_status 返回格式无效')
+
+  return {
+    enabled: payload.clash === true,
+    cnPort: String(payload.cn_port || '-')
+  }
 }
 
 function parseAdGuardHomeMetaFromHtml(html) {

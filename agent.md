@@ -40,6 +40,9 @@ Pages import from `../api/router` only — never from the adapter files.
 - ubus errors: `-32002` / code 6 = access denied; `-32000` = object not found;
   `result[0] !== 0` = failure. `UbusError.code` carries the code.
 - Missing plugins in `js-luci2.js` return empty defaults (never throw).
+- OpenClash "is it on?": `toolbar_show` returns all zeros both when stopped and
+  when idle — use `fetchOpenClashConnStatus()` (`conn_status` endpoint, `clash`
+  = uci main switch) to tell 未开启 from real data.
 
 ## Adding a new fetch
 
@@ -83,3 +86,4 @@ session probe is the success criterion, not the redirect itself.
 | Date | Change |
 |------|--------|
 | 2026-12-30 | Rewrite: split into `lua-luci` (Lean Lua LuCI) + `js-luci2` (ImmortalWrt ubus) adapters, adapter auto-detection, shared transport/util/state modules. |
+| 2026-12-30 | Add `fetchOpenClashConnStatus()` (both adapters): OpenClash main-switch signal so the VPN page shows 未开启 instead of zero data when stopped. |
