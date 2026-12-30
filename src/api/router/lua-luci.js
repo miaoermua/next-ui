@@ -138,10 +138,11 @@ export async function luciLogin(username, password) {
     }
   }
 
-  // Verify the session really works — cheap authenticated endpoint. This
-  // turns every cookie-handling failure into an honest error instead of a
-  // silent "logged in" state where all data calls 403 afterwards.
-  const probe = await fetch(resolveApiUrl('/admin/status/overview?status=1'), {
+  // Verify the session really works — cheap authenticated endpoint (must sit
+  // under /cgi-bin/luci like every other Lua LuCI page). This turns every
+  // cookie-handling failure into an honest error instead of a silent
+  // "logged in" state where all data calls 403 afterwards.
+  const probe = await fetch(resolveApiUrl(resolveLuciPath('/admin/status/overview?status=1')), {
     credentials: 'include',
     redirect: 'manual'
   })
