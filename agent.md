@@ -28,7 +28,7 @@ Pages import from `../api/router` only — never from the adapter files.
   `js-luci2.js` with the same return shape. `index.js` dispatches via
   `activeAdapter()`.
 - **Never hard-code one firmware's endpoint in `index.js`.** Detection lives in
-  `detectAdapter()` (JSON vs HTML on `/admin/status/overview?status=1`).
+  `detectAdapter()` (login-page fingerprint; fallback: overview JSON probe).
 - **Return shapes are the page contract.** Changing a field name requires
   updating the pages too (grep the field in `src/pages/`).
 - `lua-luci.js` scrapes HTML by CBI ids (`cbid.*`). Lean builds capitalise the WAN
@@ -68,7 +68,7 @@ Node harness trick: the adapters call `fetch('/router-api/...')`; stub global
 |---------|-------|-----|
 | `登录失败：用户名或密码错误（ubus code 6）` | wrong password | check credentials |
 | `LuCI 登录请求失败（HTTP 403）` | form login rejected | wrong creds / locked out |
-| adapter detected as `js-luci2` on a Lean box | overview probe returned HTML | check `/cgi-bin/luci/admin/status/overview?status=1` returns JSON |
+| adapter detected as `js-luci2` on a Lean box | login page fingerprint missed | check `GET /cgi-bin/luci/` contains `form-login` / `xhr.js` |
 | Lean WAN card all `-` | interface named `Wan` not `wan` | handled: fallback page `/admin/network/network/Wan` |
 | ImmortalWrt WAN card empty | VM has no `wan` iface | default-route interface used as uplink |
 | `iface_status` gives stub `{id,name}` | iface exists in uci but is down | `findInterfaceById` prefers entries with `rx_bytes` |
